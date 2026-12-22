@@ -158,27 +158,6 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish fork server package (prerelease)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          set -euo pipefail
-          server_tag="server-$TAG"
-          notes="Python server wheel and sdist for Godot AI $VERSION."
-          if gh release view "$server_tag" >/dev/null 2>&1; then
-            gh release upload "$server_tag" candidate/dist/* --clobber
-          else
-            gh release create "$server_tag" candidate/dist/* \
-              --target "$GITHUB_SHA" \
-              --title "Godot AI server $VERSION" \
-              --notes "$notes" \
-              --prerelease
-          fi
-
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -189,10 +168,11 @@ jobs:
         run: |
           set -euo pipefail
           notes="See docs/CHANGELOG.md at $GITHUB_SHA for user-facing changes."
+          assets=(candidate/release/* candidate/dist/*)
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" candidate/release/* --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
           else
-            gh release create "$TAG" candidate/release/* \
+            gh release create "$TAG" "${assets[@]}" \
               --target "$GITHUB_SHA" \
               --title "Godot AI $VERSION" \
               --notes "$notes" \

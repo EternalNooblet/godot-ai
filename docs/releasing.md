@@ -19,15 +19,13 @@ automatically when a `vX.Y.Z` tag is pushed (or when dispatched manually).
 The tag, `pyproject.toml` version, and `plugin.cfg` version must match. The
 workflow reads `RELEASE_SIGNING_KEY_PEM` from repository secrets, signs the
 canonical v4 triple, builds the signed v3 migration capsule, verifies the
-assets, uploads the wheel/sdist/verifier as a workflow artifact, publishes the
-fork's wheel/sdist under a `server-v<version>` prerelease for the plugin's
-`uvx --from <wheel URL>` launch, and creates or updates the GitHub Release
-with the exact six release assets expected by the in-plugin updater. Push a
-tag to release:
+assets, uploads the wheel/sdist/verifier as a workflow artifact, and publishes
+the single GitHub Release with the six plugin assets plus the fork's Python
+wheel and sdist under the same `v<version>` tag. Push a tag to release:
 
 ```bash
-git tag v4.6.3
-git push origin v4.6.3
+git tag v4.6.4
+git push origin v4.6.4
 ```
 
 The signing public key is embedded in `src/godot_ai/release_verify.py`,

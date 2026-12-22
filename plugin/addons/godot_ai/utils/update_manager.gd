@@ -231,27 +231,45 @@ static func parse_releases_response(
 	if not tag.begins_with("v4.") or not _is_newer(version, local):
 		return empty
 	var assets: Variant = parsed.get("assets", [])
-	if not assets is Array or assets.size() != _RELEASE_ASSET_LIMITS.size():
+	var server_assets := [
+		"godot_ai-%s-py3-none-any.whl" % version,
+		"godot_ai-%s.tar.gz" % version,
+	]
+	if (
+		not assets is Array
+		or assets.size() < _RELEASE_ASSET_LIMITS.size()
+		or assets.size() > _RELEASE_ASSET_LIMITS.size() + server_assets.size()
+	):
 		return empty
 	var urls := {}
 	var sizes := {}
+	var seen := {}
 	for value in assets:
 		if not value is Dictionary:
 			return empty
 		var name := str(value.get("name", ""))
-		if not _RELEASE_ASSET_LIMITS.has(name) or sizes.has(name):
+		if seen.has(name):
 			return empty
+		seen[name] = true
 		var size := int(value.get("size", -1))
-		if size <= 0 or size > int(_RELEASE_ASSET_LIMITS[name]):
-			return empty
-		if name in [SIGNATURE_NAME, LEGACY_SIGNATURE_NAME] and size != 512:
-			return empty
 		var url := str(value.get("browser_download_url", ""))
-		if not _is_trusted_download_url(url, qualification):
+		if _RELEASE_ASSET_LIMITS.has(name):
+			if size <= 0 or size > int(_RELEASE_ASSET_LIMITS[name]):
+				return empty
+			if name in [SIGNATURE_NAME, LEGACY_SIGNATURE_NAME] and size != 512:
+				return empty
+			if not _is_trusted_download_url(url, qualification):
+				return empty
+			sizes[name] = size
+			if _ASSET_LIMITS.has(name):
+				urls[name] = url
+		elif name in server_assets:
+			if size <= 0 or size > MAX_ARCHIVE_SIZE_BYTES:
+				return empty
+			if not _is_trusted_download_url(url, qualification):
+				return empty
+		else:
 			return empty
-		sizes[name] = size
-		if _ASSET_LIMITS.has(name):
-			urls[name] = url
 	if urls.size() != 3:
 		return empty
 	return {

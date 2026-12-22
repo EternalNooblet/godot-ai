@@ -54,11 +54,10 @@ const MAX_PORT := 65535
 const SUGGEST_PORT_MAX_PROBES := 64
 const SETTING_WS_PORT := "godot_ai/ws_port"
 const SETTING_SERVER_HOST := "godot_ai/server_host"
-## The fork's release workflow publishes the Python wheel/sdist under a
-## `server-v<version>` prerelease so the plugin never falls back to the
-## upstream PyPI server, whose wire protocol and bind defaults differ.
+## The fork's release publishes the Python wheel/sdist alongside the six
+## plugin assets under the same v<version> tag, so the plugin never falls back
+## to the upstream PyPI server, whose wire protocol and bind defaults differ.
 const RELEASE_REPOSITORY := "EternalNooblet/godot-ai"
-const SERVER_RELEASE_TAG_PREFIX := "server-v"
 const SETTING_V4_ENDPOINT_PORTS := "godot_ai/v4_endpoint_ports"
 const SETTING_AUTO_REPAIR := "godot_ai/auto_reconfigure_clients"
 const SETTING_STARTUP_TRACE := "godot_ai/log_startup_timing"
@@ -1533,7 +1532,7 @@ static func pinned_version_from_launch(launch: PackedStringArray) -> String:
 		var at := value.find("godot-ai==")
 		if at >= 0:
 			return value.substr(at + "godot-ai==".length()).strip_edges()
-		var marker := "/releases/download/server-v"
+		var marker := "/releases/download/v"
 		var tag_at := value.find(marker)
 		if tag_at >= 0:
 			var tail := value.substr(tag_at + marker.length())
@@ -1663,15 +1662,15 @@ static func _pypi_pin_version(version: String) -> String:
 	return v
 
 
-## Direct wheel URL for this fork's exact server build. The plugin release and
-## its `server-v<version>` prerelease are published together by
-## `.github/workflows/windows-release.yml`; uvx accepts this URL in --from.
+## Direct wheel URL for this fork's exact server build. The plugin release
+## publishes the six plugin assets, wheel, and sdist under one v<version> tag;
+## uvx accepts this wheel URL in --from.
 static func server_package_url(version: String) -> String:
 	var base := _pypi_pin_version(version)
 	if base.is_empty():
 		return ""
-	return "https://github.com/%s/releases/download/%s%s/godot_ai-%s-py3-none-any.whl" % [
-		RELEASE_REPOSITORY, SERVER_RELEASE_TAG_PREFIX, base, base
+	return "https://github.com/%s/releases/download/v%s/godot_ai-%s-py3-none-any.whl" % [
+		RELEASE_REPOSITORY, base, base
 	]
 
 
@@ -2038,11 +2037,11 @@ static func get_server_command(trace: Callable = Callable()) -> Array[String]:
 		## always matches the plugin's transport and release protocol.
 		if pypi_version != version:
 			print(
-				"MCP | using uvx (server-v%s wheel; local plugin %s)"
+				"MCP | using uvx (v%s wheel; local plugin %s)"
 				% [pypi_version, version]
 			)
 		else:
-			print("MCP | using uvx (server-v%s wheel)" % pypi_version)
+			print("MCP | using uvx (v%s wheel)" % pypi_version)
 		## Only consult an already-cached probe: this path must not add a
 		## subprocess. The dock probes uv on startup, so the cache is normally
 		## warm by the time a launch is attempted (#1242).

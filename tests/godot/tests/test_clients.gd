@@ -732,7 +732,7 @@ func test_uvx_server_command_uses_exact_pin_not_tilde() -> void:
 			if str(arg) == expected_from and str(arg).contains(McpClientConfigurator._pypi_pin_version(McpClientConfigurator.get_plugin_version())):
 				has_exact_package = true
 				break
-		assert_true(has_exact_package, "uvx tier command should use server-v<plugin_version> wheel URL; got %s" % str(cmd))
+		assert_true(has_exact_package, "uvx tier command should use v<plugin_version> wheel URL; got %s" % str(cmd))
 
 
 # ----- mode override + symlink safety -----

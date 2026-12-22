@@ -167,7 +167,7 @@ func test_launch_resolver_uvx_is_strict_and_pinned() -> void:
 			"--default-index", "https://pypi.org/simple",
 			"--find-links", "https://pypi.org/simple/godot-ai/",
 			"--link-mode", "copy",
-			"--from", "https://github.com/EternalNooblet/godot-ai/releases/download/server-v3.0.6/godot_ai-3.0.6-py3-none-any.whl",
+			"--from", "https://github.com/EternalNooblet/godot-ai/releases/download/v3.0.6/godot_ai-3.0.6-py3-none-any.whl",
 			"godot-ai", "attach",
 			"--port", "8123",
 			"--ws-port", "9623",
@@ -576,7 +576,7 @@ func test_codex_status_is_semantic_and_detects_each_launch_drift() -> void:
 	)
 	_write(path, fresh)
 	for replacement in [
-		["server-v3.0.6/godot_ai-3.0.6", "server-v3.0.5/godot_ai-3.0.5"],
+		["v3.0.6/godot_ai-3.0.6", "v3.0.5/godot_ai-3.0.5"],
 		['"8123"', '"8999"'],
 		['"9623"', '"9999"'],
 		['"audio"', '"particle"'],
@@ -1407,7 +1407,7 @@ func test_prewarm_argv_pins_exact_version_and_exits_via_version_flag() -> void:
 			"--index", "https://pypi.org/simple",
 			"--default-index", "https://pypi.org/simple",
 			"--find-links", "https://pypi.org/simple/godot-ai/",
-			"--from", "https://github.com/EternalNooblet/godot-ai/releases/download/server-v3.2.0/godot_ai-3.2.0-py3-none-any.whl", "godot-ai", "--version",
+			"--from", "https://github.com/EternalNooblet/godot-ai/releases/download/v3.2.0/godot_ai-3.2.0-py3-none-any.whl", "godot-ai", "--version",
 		] as Array[String]
 	)
 
@@ -1744,7 +1744,7 @@ func _check_previous_cutoff_migration(cutoff: String) -> void:
 	for changed in [
 		original.replace("8123", "8124"),
 		original.replace("https://pypi.org/simple", "https://foreign.example/simple"),
-		original.replace("server-v4.0.0/godot_ai-4.0.0", "foreign-package-4.0.0"),
+		original.replace("v4.0.0/godot_ai-4.0.0", "foreign-package-4.0.0"),
 		original.replace("--disable-telemetry", "--foreign-option"),
 		original.replace("audio", "particle"),
 	]:
@@ -1760,7 +1760,7 @@ func _check_previous_cutoff_migration(cutoff: String) -> void:
 	assert_eq(written.get("status"), "ok")
 	assert_eq(McpTomlStrategy.check_status(client, "godot-ai", "", launch), McpClient.Status.CONFIGURED)
 	var updated := _read(path)
-	assert_contains(updated, "server-v4.0.1/godot_ai-4.0.1")
+	assert_contains(updated, "v4.0.1/godot_ai-4.0.1")
 	assert_contains(updated, preload("res://addons/godot_ai/utils/uv_resolution_policy.gd").dependency_cutoff())
 	assert_contains(updated, "godot-ai=false")
 	assert_contains(updated, ">=3.11,<3.15")
