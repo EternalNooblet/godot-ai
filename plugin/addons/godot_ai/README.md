@@ -7,7 +7,7 @@ Godot AI bridges Claude Code, Codex, Antigravity, DeepSeek Harness, and other MC
 ## Quick Start
 
 Already installed? Click **Update** in the Godot AI dock.
-See the [v3 migration guide](https://github.com/hi-godot/godot-ai/blob/main/docs/v4-migration.md)
+See the [v3 migration guide](https://github.com/EternalNooblet/godot-ai/blob/main/docs/v4-migration.md)
 if you are moving from v3.
 
 1. Install Godot AI from the **Asset Store** tab.
@@ -64,7 +64,7 @@ firewall the ports on shared networks.
 
 ## Documentation
 
-Full documentation, contributing guide, and source code: [github.com/hi-godot/godot-ai](https://github.com/hi-godot/godot-ai)
+Full documentation, contributing guide, and source code: [github.com/EternalNooblet/godot-ai](https://github.com/EternalNooblet/godot-ai)
 
 ## License
 

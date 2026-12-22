@@ -64,10 +64,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hi-godot/godot-ai"
-Repository = "https://github.com/hi-godot/godot-ai"
-Issues = "https://github.com/hi-godot/godot-ai/issues"
-Documentation = "https://github.com/hi-godot/godot-ai#readme"
+Homepage = "https://github.com/EternalNooblet/godot-ai"
+Repository = "https://github.com/EternalNooblet/godot-ai"
+Issues = "https://github.com/EternalNooblet/godot-ai/issues"
+Documentation = "https://github.com/EternalNooblet/godot-ai#readme"
 
 [project.optional-dependencies]
 dev = [

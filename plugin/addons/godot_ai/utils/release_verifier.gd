@@ -12,7 +12,7 @@ extends RefCounted
 ## `hash_tree()`, and this file re-derives both from raw bytes. Every function
 ## fails closed with a specific error string and never raises.
 
-const REPOSITORY := "hi-godot/godot-ai"
+const REPOSITORY := "EternalNooblet/godot-ai"
 const CHANNEL := "stable"
 const ASSET_NAME := "godot-ai-v4-plugin.zip"
 const PLUGIN_PREFIX := "addons/godot_ai/"

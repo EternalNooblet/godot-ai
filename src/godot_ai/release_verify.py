@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, NoReturn
 
-REPOSITORY = "hi-godot/godot-ai"
+REPOSITORY = "EternalNooblet/godot-ai"
 ASSET_NAME = "godot-ai-v4-plugin.zip"
 MANIFEST_NAME = "godot-ai-v4-plugin.manifest.json"
 SIGNATURE_NAME = "godot-ai-v4-plugin.manifest.sig"
@@ -44,21 +44,21 @@ RESERVED = set("CON PRN AUX NUL CONIN$ CONOUT$".split()) | {
 IDENTITY_KEYS = ("repository", "channel", "tag", "version", "source_commit")
 ROOT_KEYS = {"schema_version", "asset", "inventory", *IDENTITY_KEYS}
 PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
-MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAr4OmbONFTONGFcXSUQ2p
-e54YaUhWDA75wxeDWhOc476vsdo53YnXEFT7EPr2hUKqeNxv++LqKOkFuAsxSNZy
-wBe6P1tmQA4Og6Ezv4CGnZdEj1uhlDJFK9ShQ29oWfC6bf/84625SvvBxZos2Br9
-yPKl7h5wzqDoeUSpv+f0ynTiC0i/HAUo/NQBlkgGwkomK2Fr3pP1VDxxq2xvgHSk
-lU6Qcomr9WjJxI+HkDN5tRPPn0pDrg6YFx2J18OfD8KIa/kMGxuXOcHlPyRYpjyu
-qTtg2oL0NyUIG+1TmJ3DcN4GlKC55eOrkfJ04vudS5pxdnUIFRmkGBXZLdaetoPc
-ixtlD4w6gi8KIH1CTG+/TtHP1KVdOogCWDcjRCAmMJPFZe6eEKXmGQUZDb9wfnbx
-h++XiVe5tq83BTLWmaFTy+fZbNo12uhNCNS1LJ42/yj+S1xvo0yMbkkNr1hIYk0P
-584XnBQeBSVJDf3667NZXaxnWv94K9zbb+1OvOvPwhbOdgi2Ymcw5QEOQIavtg86
-XLLcWzG+SJsycz1imikjv6sStWh8WHneKSTMq6A7V6PBj7oJyEJp10696BDw287k
-YlH+9VGqowPEMXpWX57wOBKiWb4K1kw1LfxjT8W1e/pcX9pJqiv0DkjTXUxo9CDG
-1X1+ZXBBR3MkGuFAOCjy0x8CAwEAAQ==
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAvU1YCP+EDLtkK2ZPbD0V
+HIZucn7ihrZoUl+gV3VnTFhJ9CBGs+gTys3JnWtvBpdwBSi400e225VSnhUVuXXr
+O7iWKJP7RaswPG6eBGeMzw7YFuna+Up8mkh5VuxSdBUbhTUnsx+xislkP388C3dj
+n4jcMKfSH8NiuAo63c4fWlvuIRBryay4TnWiS/kUOh2g6Uefj0FihWQHO4Ily/rk
+X/TB3Lu10DTlzZZW5yIlwM2cou9JHg7gSCGhSd23KJ0PXgBC4rkpwcqgVxuvNmmt
+oU4ZM8lhVnLe1TvjHf+LvFn2X7Khxyy3eCJ05pSLgPAHegSDA1CqH4ZCn2HEF/LI
+Vt+BC5gVHi5FMUUwmBbC/2/fprAgOlafNmpBXhXgCXo5d04DaJd4cJTJESRWh8Ij
+2vpwUJfrCmUQ7AkWhteDEYTEYzITRZRD40nGXMOZxj/TAVtqsZVu7T5A1MuU0WW3
+6WaWXMY6xbi85wTvkEv3h0iqDxTTiRiC9WDDieujXs1oROPhLMcdc25Kv46rEwVu
+KOff6m84Z5gGu+2zsndKC7+e3JysclbiIKcoIDgbHYRhfC3UbOoaj0zhgLxLFRED
+EeYp7A48fl2R3nTbADaHW3oaV5AesVVG7eSjPsREfOHBIt3y5itXwVxs9bBAkGvC
+8jtHxpuRD4UOwlYMVueQhXMCAwEAAQ==
 -----END PUBLIC KEY-----
 """
-PUBLIC_KEY_SPKI_SHA256 = "84ebbd811f3a12c09ff4e236bbbbb9310fc23e03fcfc3717ba546747d0d21072"
+PUBLIC_KEY_SPKI_SHA256 = "f4883eb1b31b20fe338cd6e57143531a97b08c4fdd6db4c7a186470c0db2204d"
 
 
 class ReleaseError(RuntimeError):

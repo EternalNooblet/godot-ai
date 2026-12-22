@@ -647,7 +647,7 @@ def test_github_publication_resumes_without_clobber_or_rebuilding(
             "name": name,
             "size": record["files"]["release/" + name]["size"],
             "digest": "sha256:" + record["files"]["release/" + name]["sha256"],
-            "browser_download_url": "https://github.com/hi-godot/godot-ai/releases/download/v4.0.0/"
+            "browser_download_url": "https://github.com/EternalNooblet/godot-ai/releases/download/v4.0.0/"
             + name,
         }
         for name in names
@@ -717,9 +717,9 @@ def test_github_api_errors_are_not_silently_missing(monkeypatch, code, stderr, m
     )
     if code and stderr != b"HTTP 404":
         with pytest.raises(support.ReleaseError):
-            promotion.gh("repos/hi-godot/godot-ai", allow_missing=missing)
+            promotion.gh(f"repos/{support.REPOSITORY}", allow_missing=missing)
     else:
-        assert promotion.gh("repos/hi-godot/godot-ai", allow_missing=missing) == (
+        assert promotion.gh(f"repos/{support.REPOSITORY}", allow_missing=missing) == (
             None if code else {"ok": True}
         )
 

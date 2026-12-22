@@ -264,7 +264,7 @@ def test_unchanged_update_manager_discovers_and_downloads_over_private_https(tmp
                 assert Path(package.pop(field)) == downloads / name
             assert Path(package.pop("download_root")) == downloads
             assert package == {
-                "repository": "hi-godot/godot-ai",
+                "repository": "EternalNooblet/godot-ai",
                 "channel": "stable",
                 "tag": f"v{version}",
                 "version": version,

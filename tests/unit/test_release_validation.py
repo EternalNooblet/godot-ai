@@ -20,7 +20,7 @@ def public_inventory(version):
     return {
         **{
             "release/" + name: {
-                "url": "https://github.com/hi-godot/godot-ai/releases/download/v"
+                "url": "https://github.com/EternalNooblet/godot-ai/releases/download/v"
                 + version
                 + "/"
                 + name,

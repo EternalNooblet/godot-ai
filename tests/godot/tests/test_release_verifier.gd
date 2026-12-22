@@ -116,7 +116,7 @@ static func inventory_rows(entries: Dictionary) -> Array:
 static func build_manifest(entries: Dictionary, zip_bytes: PackedByteArray, overrides: Dictionary = {}) -> Dictionary:
 	var manifest := {
 		"schema_version": 1,
-		"repository": "hi-godot/godot-ai",
+		"repository": "EternalNooblet/godot-ai",
 		"channel": "stable",
 		"tag": TAG,
 		"version": VERSION,
@@ -253,7 +253,7 @@ static func clean_fixture_dir(path: String) -> void:
 
 
 func _expected(extra: Dictionary = {}) -> Dictionary:
-	var expected := {"repository": "hi-godot/godot-ai", "channel": "stable"}
+	var expected := {"repository": "EternalNooblet/godot-ai", "channel": "stable"}
 	for key in extra:
 		expected[key] = extra[key]
 	return expected

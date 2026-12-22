@@ -301,7 +301,7 @@ def clean_major_install_argv(
         "--expected-channel",
         "stable",
         "--expected-repository",
-        "hi-godot/godot-ai",
+        "EternalNooblet/godot-ai",
         "--expected-tag",
         f"v{target_version}",
         "--expected-version",

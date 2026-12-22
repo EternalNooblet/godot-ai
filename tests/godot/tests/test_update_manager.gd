@@ -140,7 +140,7 @@ static func _asset(name: String, size: int = 32) -> Dictionary:
 		"name": name,
 		"size": size,
 		"browser_download_url": (
-			"https://github.com/hi-godot/godot-ai/releases/download/v4.1.0/" + name
+			"https://github.com/EternalNooblet/godot-ai/releases/download/v4.1.0/" + name
 		),
 	}
 
@@ -227,7 +227,7 @@ func test_release_parser_rejects_oversized_metadata_before_decoding() -> void:
 
 func test_download_url_parser_rejects_spoofing_and_path_traversal() -> void:
 	var valid := (
-		"https://github.com/hi-godot/godot-ai/releases/download/v4.1.0/" + Manager.ASSET_NAME
+		"https://github.com/EternalNooblet/godot-ai/releases/download/v4.1.0/" + Manager.ASSET_NAME
 	)
 	assert_true(Manager._is_trusted_download_url(valid))
 	assert_true(Manager._is_trusted_download_url(valid.replace("github.com", "github.com:443")))
@@ -241,18 +241,18 @@ func test_download_url_parser_rejects_spoofing_and_path_traversal() -> void:
 	for url in [
 		"https://release-assets.githubusercontent.com/github-production-release-asset/999/x",
 		"https://release-assets.githubusercontent.com/github-production-release-asset/12082397110/x",
-		"http://github.com/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://github.com.evil.invalid/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://github.com@evil.invalid/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://attacker@github.com/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://GitHub.com/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://github.com:80/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://github.com:evil/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://github.com:443:443/hi-godot/godot-ai/releases/download/v4.1.0/x",
-		"https://github.com/hi-godot/godot-ai/releases/download/v4.1.0/x#fragment",
-		"https://github.com/hi-godot/godot-ai/releases/download/v4.1.0/x\nignored",
-		"https://github.com/hi-godot/godot-ai/releases/download/../../evil/x",
-		"https://github.com/hi-godot/godot-ai/releases/download/%2e%2e/evil/x",
+		"http://github.com/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://github.com.evil.invalid/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://github.com@evil.invalid/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://attacker@github.com/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://GitHub.com/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://github.com:80/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://github.com:evil/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://github.com:443:443/EternalNooblet/godot-ai/releases/download/v4.1.0/x",
+		"https://github.com/EternalNooblet/godot-ai/releases/download/v4.1.0/x#fragment",
+		"https://github.com/EternalNooblet/godot-ai/releases/download/v4.1.0/x\nignored",
+		"https://github.com/EternalNooblet/godot-ai/releases/download/../../evil/x",
+		"https://github.com/EternalNooblet/godot-ai/releases/download/%2e%2e/evil/x",
 	]:
 		assert_false(Manager._is_trusted_download_url(url), url)
 

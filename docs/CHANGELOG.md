@@ -7,8 +7,17 @@ reading. Release engineering: [docs/releasing.md](releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Pushing a `vX.Y.Z` tag now builds and publishes a signed Windows release
+  automatically through GitHub Actions, using the repository signing secret
+  and the `windows-latest` runner.
+
 ### Changed
 
+- Release and updater repository identity now targets
+  `EternalNooblet/godot-ai` with a dedicated release signing key. The release
+  workflow publishes the exact six signed assets expected by the updater.
 - The MCP server is exposed on all network interfaces by default with zero
   setup. HTTP MCP uses port `8642` (`http://<host>:8642/mcp`) and the editor
   WebSocket uses port `9500`. Local AI clients still auto-configure through

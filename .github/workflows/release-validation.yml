@@ -66,7 +66,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualification_run_id }}
-          repository: hi-godot/godot-ai
+          repository: ${{ github.repository }}
           name: v4-candidate-a
           path: candidate
       - name: Bind downloaded candidate to the checked run and attempt
@@ -83,7 +83,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualification_run_id }}
-          repository: hi-godot/godot-ai
+          repository: ${{ github.repository }}
           name: v4-row-python-${{ matrix.os }}-${{ matrix.python }}
           path: python-row
       - uses: chickensoft-games/setup-godot@669df51f7f4c210f0b1d58fde5dd0a1b0f031c63 # v2.5.0
@@ -145,7 +145,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualification_run_id }}
-          repository: hi-godot/godot-ai
+          repository: ${{ github.repository }}
           name: v4-candidate-a
           path: candidate
       - name: Bind downloaded candidate to the checked run and attempt
@@ -176,7 +176,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.publication_run_id }}
-          repository: hi-godot/godot-ai
+          repository: ${{ github.repository }}
           name: v4-publication-receipt
           path: publication
       - name: Bind every platform row to candidate A

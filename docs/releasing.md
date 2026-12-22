@@ -11,6 +11,28 @@ one-click user flow.
 
 ## Qualification and publication
 
+### Automatic Windows release workflow
+
+`.github/workflows/windows-release.yml` builds the signed release set on
+`windows-latest` and publishes it to this repository's GitHub Releases
+automatically when a `vX.Y.Z` tag is pushed (or when dispatched manually).
+The tag, `pyproject.toml` version, and `plugin.cfg` version must match. The
+workflow reads `RELEASE_SIGNING_KEY_PEM` from repository secrets, signs the
+canonical v4 triple, builds the signed v3 migration capsule, verifies the
+assets, uploads the wheel/sdist/verifier as a workflow artifact, and creates
+or updates the GitHub Release with the exact six release assets expected by
+the in-plugin updater. Push a tag to release:
+
+```bash
+git tag v4.6.2
+git push origin v4.6.2
+```
+
+The signing public key is embedded in `src/godot_ai/release_verify.py`,
+`plugin/addons/godot_ai/utils/update_manager.gd`, and
+`script/migration_bridge/migration_bridge.gd`; its SPKI fingerprint is
+`f4883eb1b31b20fe338cd6e57143531a97b08c4fdd6db4c7a186470c0db2204d`.
+
 Before preparing candidate A, explicitly set `dependency_cutoff` in
 `plugin/addons/godot_ai/plugin.cfg` to the reviewed release preparation time,
 formatted as `YYYY-MM-DDTHH:MM:SSZ`. Keep it unchanged in candidate B. Advancing
@@ -495,7 +517,7 @@ The v4 SPKI fingerprint compiled into both standalone and in-plugin verification
 is:
 
 ```text
-84ebbd811f3a12c09ff4e236bbbbb9310fc23e03fcfc3717ba546747d0d21072
+f4883eb1b31b20fe338cd6e57143531a97b08c4fdd6db4c7a186470c0db2204d
 ```
 
 The standalone verifier rejects duplicate JSON keys, non-canonical manifests,

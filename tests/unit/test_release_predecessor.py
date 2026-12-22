@@ -58,8 +58,8 @@ def test_public_tag_is_peeled_and_bounded(monkeypatch):
     monkeypatch.setattr(predecessor.public, "gh", api)
     assert predecessor.public_source("4.0.4") == "a" * 40
     assert calls == [
-        "repos/hi-godot/godot-ai/git/ref/tags/v4.0.4",
-        "repos/hi-godot/godot-ai/git/tags/" + "a" * 40,
+        f"repos/{support.REPOSITORY}/git/ref/tags/v4.0.4",
+        f"repos/{support.REPOSITORY}/git/tags/" + "a" * 40,
     ]
     monkeypatch.setattr(
         predecessor.public, "gh", lambda _: {"object": {"type": "tag", "sha": "a" * 40}}

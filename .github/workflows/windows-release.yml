@@ -1,0 +1,179 @@
+name: Build Windows release
+
+## Builds the signed Windows-compatible Godot AI release on windows-latest and
+## publishes it to this repository's GitHub Releases. Push a vX.Y.Z tag to
+## release automatically, or dispatch this workflow to build the current
+## pyproject.toml version. The signing key lives in the repository secret
+## RELEASE_SIGNING_KEY_PEM; no release is published if it is missing or the
+## signature check fails.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (defaults to pyproject.toml)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  GODOT_AI_DISABLE_TELEMETRY: "true"
+
+jobs:
+  release:
+    name: Build and publish Windows release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: false
+
+      - name: Resolve and validate release identity
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+            case "$tag" in
+              v*) version="${tag#v}" ;;
+              *) echo "::error::release tags must look like vX.Y.Z"; exit 1 ;;
+            esac
+          else
+            version="$INPUT_VERSION"
+            if [ -z "$version" ]; then
+              version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+            fi
+            tag="v$version"
+          fi
+          python - "$version" <<'PY'
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+          version = sys.argv[1]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          cfg = Path("plugin/addons/godot_ai/plugin.cfg").read_text(encoding="utf-8")
+          match = re.search(r'^version="([^"]+)"$', cfg, re.MULTILINE)
+          if project["project"]["version"] != version:
+              raise SystemExit(f"pyproject version {project['project']['version']} != {version}")
+          if match is None or match.group(1) != version:
+              raise SystemExit(f"plugin.cfg version {match.group(1) if match else 'missing'} != {version}")
+          PY
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch v3 migration fallback tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --force https://github.com/hi-godot/godot-ai.git \
+            refs/tags/v3.2.5:refs/tags/v3.2.5 \
+            refs/tags/v3.2.4:refs/tags/v3.2.4
+
+      - name: Package unsigned release candidate
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --quiet "build==1.6.1"
+          python -m script.release_support package \
+            --root candidate \
+            --repo . \
+            --source "$GITHUB_SHA" \
+            --version "$VERSION"
+
+      - name: Sign release and build v3 migration capsule
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_SIGNING_KEY_PEM: ${{ secrets.RELEASE_SIGNING_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY_PEM"
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          chmod 600 "$key_file"
+          printf '%s\n' "$RELEASE_SIGNING_KEY_PEM" > "$key_file"
+          unset RELEASE_SIGNING_KEY_PEM
+          python -m script.release_support sign \
+            --root candidate \
+            --repo . \
+            --source "$GITHUB_SHA" \
+            --version "$VERSION" \
+            --key "$key_file"
+
+      - name: Verify signed Windows release assets
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -f candidate/release/godot-ai-v4-plugin.zip
+          test -f candidate/release/godot-ai-v4-plugin.manifest.json
+          test -f candidate/release/godot-ai-v4-plugin.manifest.sig
+          test -f candidate/release/godot-ai-plugin.zip
+          test -f candidate/release/godot-ai-plugin.zip.sha256
+          test -f candidate/release/godot-ai-plugin.zip.sha256.sig
+          python script/v4-release verify \
+            --archive candidate/release/godot-ai-v4-plugin.zip \
+            --manifest candidate/release/godot-ai-v4-plugin.manifest.json \
+            --signature candidate/release/godot-ai-v4-plugin.manifest.sig \
+            --expected-repository "${{ github.repository }}" \
+            --expected-channel stable \
+            --expected-tag "v$VERSION" \
+            --expected-version "$VERSION" \
+            --expected-source "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release-${{ steps.meta.outputs.tag }}
+          path: |
+            candidate/release/
+            candidate/dist/
+            candidate/verifier/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes="See docs/CHANGELOG.md at $GITHUB_SHA for user-facing changes."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" candidate/release/* --clobber
+          else
+            gh release create "$TAG" candidate/release/* \
+              --target "$GITHUB_SHA" \
+              --title "Godot AI $VERSION" \
+              --notes "$notes" \
+              --generate-notes
+          fi
