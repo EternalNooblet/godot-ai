@@ -32,8 +32,7 @@ SUITE_NAME="mcp_slow_smoke"
 EXPECTED_TESTS=25
 
 SERVER_URL="$MCP_SERVER_URL"
-ci_load_http_auth
-HEADERS=("${HTTP_AUTH_HEADERS[@]}" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
+HEADERS=(-H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
 SESSION_ID=""
 source "$SCRIPT_DIR/_ci_mcp.sh"
 

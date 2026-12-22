@@ -159,12 +159,6 @@ def _bridge_transport(
     )
 
 
-def _http_headers(http_port: int, directory: Path) -> dict[str, str]:
-    record = read_capabilities(http_port, directory)
-    assert record is not None
-    return {"Authorization": f"Bearer {record.http}"}
-
-
 def _terminate_test_process(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is not None:
         return
@@ -229,9 +223,6 @@ async def test_cold_start_discovers_tools_and_explains_how_to_open_editor(
                 status = (
                     await http.get(
                         f"http://127.0.0.1:{http_port}/godot-ai/status",
-                        headers=_http_headers(
-                            http_port, _runtime_capability_dir(tmp_path / "runtime")
-                        ),
                     )
                 ).json()
             assert status["name"] == "godot-ai"
@@ -262,9 +253,6 @@ async def test_cold_start_discovers_tools_and_explains_how_to_open_editor(
                 recovered_status = (
                     await http.get(
                         f"http://127.0.0.1:{http_port}/godot-ai/status",
-                        headers=_http_headers(
-                            http_port, _runtime_capability_dir(tmp_path / "runtime")
-                        ),
                     )
                 ).json()
             assert recovered_status["instance_id"] != first_instance
@@ -308,7 +296,7 @@ async def test_cold_start_discovers_tools_and_explains_how_to_open_editor(
 
 
 @pytest.mark.parametrize("status", [307, 308])
-async def test_downstream_redirect_never_replays_or_forwards_capability(status: int) -> None:
+async def test_downstream_redirect_never_replays_or_forwards_credentials(status: int) -> None:
     requests: list[bytes] = []
     handlers: set[asyncio.Task] = set()
 
@@ -358,7 +346,7 @@ async def test_downstream_redirect_never_replays_or_forwards_capability(status: 
             await asyncio.gather(*handlers)
     assert len(requests) == 1
     assert requests[0].startswith(b"POST /mcp ")
-    assert b"Authorization: Bearer " + b"c" * 32 in requests[0]
+    assert b"authorization:" not in requests[0].lower()
     assert all(b"/second-dispatch" not in request for request in requests)
 
 

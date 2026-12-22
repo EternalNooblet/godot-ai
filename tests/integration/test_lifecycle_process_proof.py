@@ -1,4 +1,4 @@
-"""Prove actual backend ownership while an authenticated route changes PID hints."""
+"""Prove actual backend ownership while the open status route changes PID hints."""
 
 import json
 import os
@@ -89,8 +89,7 @@ def test_real_lifecycle_proof_revalidates_pid_hints_and_final_identity(tmp_path:
                     record = read_capabilities(http_port, capability_dir)
                     if record is not None:
                         try:
-                            status = client.get(f"http://127.0.0.1:{http_port}/godot-ai/status",
-                                                headers={"Authorization": f"Bearer {record.http}"})
+                            status = client.get(f"http://127.0.0.1:{http_port}/godot-ai/status")
                             if (status.status_code == 200
                                     and status.json()["instance_id"] == record.instance_nonce):
                                 break
@@ -98,9 +97,9 @@ def test_real_lifecycle_proof_revalidates_pid_hints_and_final_identity(tmp_path:
                             pass  # Binding/publication can precede HTTP readiness.
                     time.sleep(.05)
                 else:
-                    pytest.fail("real authenticated backend did not become ready")
-                denied = client.get(f"http://127.0.0.1:{http_port}/godot-ai/status")
-                assert denied.status_code == 401
+                    pytest.fail("real open backend did not become ready")
+                reopened = client.get(f"http://127.0.0.1:{http_port}/godot-ai/status")
+                assert reopened.status_code == 200
             capture_owned()
             worker_record = json.loads(
                 (tmp_path / "backend-process.json").read_text(encoding="utf-8")

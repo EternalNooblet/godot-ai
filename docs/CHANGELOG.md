@@ -5,6 +5,33 @@ this file at the release's exact source commit, and its "What's Changed"
 section lists every merged pull request; this file keeps the part worth
 reading. Release engineering: [docs/releasing.md](releasing.md).
 
+## Unreleased
+
+### Changed
+
+- The MCP server is exposed on all network interfaces by default with zero
+  setup. HTTP MCP uses port `8642` (`http://<host>:8642/mcp`) and the editor
+  WebSocket uses port `9500`. Local AI clients still auto-configure through
+  `godot-ai attach` stdio, and the port picker/custom ports remain available.
+- Remote clients can discover servers through mDNS
+  `_godot-ai._tcp.local.` (best effort) or connect directly by URL. The plugin
+  adds an optional remote `godot_ai/server_host` setting; the default local
+  spawn is unchanged.
+
+### Removed
+
+- All authentication: bearer capabilities, tokens, HMAC/proofs, and
+  authenticated lease checks. The capability record remains only as non-secret
+  discovery metadata with fixed placeholder fields.
+- The browser Origin, DNS-rebinding, and `--allow-host`/allow-host guards.
+  Status and lease endpoints are open like the rest of the HTTP server.
+
+### Security
+
+- Warning: any network peer that can reach the HTTP or editor WebSocket ports
+  can edit project files and run code in the editor with your account’s
+  permissions. Use a trusted network or firewall the ports.
+
 ## 4.6.2 (2026-12-15)
 
 ### Added

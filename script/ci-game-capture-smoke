@@ -26,7 +26,6 @@ from PIL import Image, ImageChops
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "script"))
-from _transport_auth import authorization_header  # noqa: E402
 
 # Mirror script/_ci_env.sh: smoke-run editors/servers must not send
 # telemetry from CI (audit backlog). setdefault keeps explicit overrides.
@@ -230,7 +229,6 @@ def _post(
     session_id: str | None, body: dict, timeout: float = 10.0, *, deadline: float | None = None
 ) -> dict:
     headers = dict(HEADERS)
-    headers["Authorization"] = authorization_header(SERVER_URL)
     if session_id:
         headers["Mcp-Session-Id"] = session_id
     # Async cancellation bounds network waits, including continuously arriving SSE

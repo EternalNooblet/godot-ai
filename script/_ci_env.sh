@@ -15,22 +15,23 @@ export GODOT_AI_DISABLE_TELEMETRY=true
 ## (ci-game-capture-smoke, local-game-capture-diag) read the same variable.
 export MCP_SERVER_URL="${MCP_SERVER_URL:-http://127.0.0.1:8642/mcp}"
 
-ci_load_http_auth() {
-  local capability
-  capability=$("${PYTHON_CMD:-python}" - "$MCP_SERVER_URL" \
+## Load the public discovery record's instance identity for a target URL
+## (used only to notice a managed server replacement).
+ci_load_http_discovery() {
+  local instance
+  instance=$("${PYTHON_CMD:-python}" - "$MCP_SERVER_URL" \
     "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" <<'PY'
 import sys
 
 sys.path.insert(0, sys.argv[2])
-from _transport_auth import raw_capability
+from _transport_auth import discovery_instance
 
 try:
-    print(raw_capability(sys.argv[1]))
+    print(discovery_instance(sys.argv[1]))
 except (RuntimeError, ValueError) as exc:
     raise SystemExit(str(exc)) from None
 PY
   ) || return 1
-  HTTP_AUTH_CAPABILITY="$capability"
-  HTTP_AUTH_HEADERS=(-H "Authorization: Bearer $capability")
-  unset capability
+  HTTP_DISCOVERY_INSTANCE="$instance"
+  unset instance
 }

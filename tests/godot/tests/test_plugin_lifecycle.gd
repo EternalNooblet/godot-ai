@@ -15,6 +15,7 @@ const INSTANCE := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 class FakeConnection:
 	extends Node
 	var ws_port := 0
+	var server_host := ""
 	var auth_token := ""
 	var connect_blocked := true
 	var connect_block_reason := ""
@@ -152,7 +153,7 @@ var _endpoint_test_context := {}
 
 func suite_setup(_ctx: Dictionary) -> void:
 	var settings := EditorInterface.get_editor_settings()
-	for key in [McpClientConfigurator.SETTING_V4_ENDPOINT_PORTS, McpSettings.SETTING_HTTP_PORT, McpClientConfigurator.SETTING_WS_PORT]:
+	for key in [McpClientConfigurator.SETTING_V4_ENDPOINT_PORTS, McpSettings.SETTING_HTTP_PORT, McpClientConfigurator.SETTING_WS_PORT, McpSettings.SETTING_SERVER_HOST]:
 		_endpoint_test_settings[key] = {"present": settings.has_setting(key), "value": settings.get_setting(key) if settings.has_setting(key) else null}
 	_endpoint_test_context = McpClientConfigurator.capture_launch_context()
 
@@ -239,7 +240,7 @@ func test_root_applies_transport_values_without_retaining_connection_in_manager(
 	plugin._connection = connection
 	plugin._on_lifecycle_transport_ready(9555, WS)
 	assert_eq(connection.ws_port, 9555)
-	assert_eq(connection.auth_token, WS)
+	assert_eq(connection.auth_token, "")
 	assert_false(connection.connect_blocked)
 	assert_eq(connection.authorize_calls, 1)
 	assert_eq(plugin.get_resolved_ws_port(), 9555)
@@ -593,11 +594,25 @@ func test_an_update_records_ownership_only_while_the_process_proves_it() -> void
 		"alive and the same process, but not listening on the port")
 
 
-func test_capability_pair_is_distinct_for_dev_and_managed_spawns() -> void:
-	var pair := Lifecycle.generate_capability_pair()
-	assert_eq(str(pair.http).length(), 64)
-	assert_eq(str(pair.websocket).length(), 64)
-	assert_ne(pair.http, pair.websocket)
+func test_remote_server_host_skips_local_ws_port_resolution() -> void:
+	var settings := EditorInterface.get_editor_settings()
+	settings.set_setting(McpSettings.SETTING_SERVER_HOST, "192.168.1.10")
+	var plugin := EndpointActivationPlugin.new()
+	plugin.forced_ws = 28115
+	var connection := FakeConnection.new()
+	plugin._connection = connection
+	plugin._activate_startup_endpoints()
+	assert_true(plugin.resolved_ports.is_empty(), "remote host bypasses local WS port probing")
+	assert_eq(plugin._endpoint_policy.server_host, "192.168.1.10")
+	assert_eq(plugin._lifecycle._plan.server_host, "192.168.1.10")
+	assert_eq(connection.server_host, "192.168.1.10")
+	assert_eq(connection.ws_port, plugin._endpoint_policy.ws_port)
+	assert_false(plugin._post_update_action == "retry_endpoints")
+	plugin._connection = null
+	connection.free()
+	plugin._lifecycle = null
+	plugin.free()
+	_restore_endpoint_test_settings()
 
 
 func test_post_update_replaces_only_older_attach_backends_of_our_major() -> void:

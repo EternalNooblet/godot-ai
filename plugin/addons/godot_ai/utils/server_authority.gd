@@ -3,10 +3,10 @@ extends RefCounted
 
 const TransportCapability := preload("res://addons/godot_ai/utils/transport_capability.gd")
 
-## Capability and process-control values used by the lifecycle owner.  None of
-## these objects performs work or retains another owner.  Keeping the three
-## grants distinct makes it impossible to turn "I can talk to this server"
-## into "I may kill or replace it" by accident.
+## Transport target and process-control values used by the lifecycle owner.
+## None of these objects performs work or retains another owner. Transport
+## authority names the endpoint; process grants remain separate so endpoint
+## reachability can never become kill authority by accident.
 
 
 class TransportAuthority:
@@ -39,10 +39,10 @@ class TransportAuthority:
 			and _http_port <= 65535
 			and _ws_port > 0
 			and _ws_port <= 65535
-			and TransportCapability.is_lower_hex(_server_instance_id, 32)
-			and TransportCapability.is_http_capability(_http_capability)
-			and TransportCapability.is_lower_hex(_ws_capability, 64)
-			and _http_capability != _ws_capability
+			and (
+				_server_instance_id.is_empty()
+				or TransportCapability.is_lower_hex(_server_instance_id, 32)
+			)
 		)
 
 
@@ -66,8 +66,8 @@ class TransportAuthority:
 		return _server_instance_id
 
 
-	## Safe for UI/status fanout: secrets never leave the lifecycle/connection
-	## boundary through a generic Dictionary snapshot.
+	## Safe for UI/status fanout: only endpoint metadata leaves the
+	## lifecycle/connection boundary through a generic Dictionary snapshot.
 	func public_snapshot() -> Dictionary:
 		return {
 			"http_port": _http_port,

@@ -142,10 +142,9 @@ func test_clients_header_and_actions_use_narrow_layout() -> void:
 	assert_eq(tabs.get_tab_title(1), "Tools")
 
 func test_settings_tab_scrolls_instead_of_clipping() -> void:
-	## The Settings tab stacks Vision Routing plus the Remote access
-	## disclosure — content that can outgrow the window's minimum height.
-	## It must scroll like the Clients and Tools tabs, never force a taller
-	## window (#1090).
+	## The Settings tab stacks ports, preferences and Vision Routing —
+	## content that can outgrow the window's minimum height. It must scroll
+	## like the Clients and Tools tabs, never force a taller window (#1090).
 	_dock._build_ui()
 	var tabs := _dock._clients_window.get_child(0) as TabContainer
 	assert_true(tabs != null, "precondition: Clients & Tools window has tabs")
@@ -161,12 +160,9 @@ func test_settings_tab_scrolls_instead_of_clipping() -> void:
 	var settings_body := settings_scroll.get_child(0) as VBoxContainer
 	assert_true(settings_body != null,
 		"Settings controls should stay in one vertical stack inside the scroll")
-	var fold_count := 0
 	for section in settings_body.get_children():
-		if section is FoldableContainer:
-			fold_count += 1
-	assert_eq(fold_count, 1,
-		"Remote access disclosure should remain part of the scrollable stack")
+		assert_false(section is FoldableContainer,
+			"removed Remote access disclosure must not linger in Settings")
 
 
 func test_connected_status_stays_compact_across_client_readiness() -> void:
@@ -2096,7 +2092,7 @@ func test_dock_buttons_use_title_case_and_one_ellipsis() -> void:
 	assert_eq(_dock._client_empty_cta_btn.text, "Choose an AI Client →")
 	assert_eq(_dock._tools_reset_btn.text, "Reset to Defaults")
 	assert_eq(_dock._reload_btn.text, "Reload Plugin")
-	assert_eq(_dock._tools_apply_btn.text, _dock._allow_hosts_apply_btn.text,
+	assert_eq(_dock._tools_apply_btn.text, PortPickerPanelScript.APPLY_TEXT,
 		"one label for the one apply-and-restart action")
 
 
@@ -2341,16 +2337,13 @@ func test_dock_emits_copied_endpoint_setting_intents_without_persisting() -> voi
 	dock._on_port_apply_requested(23000, 23500)
 	dock._tools_pending_excluded = PackedStringArray(["audio"])
 	dock._on_tools_apply()
-	dock._allow_hosts_edit = LineEdit.new()
-	dock.add_child(dock._allow_hosts_edit)
-	dock._allow_hosts_edit.text = "10.0.0.5"
-	dock._on_allow_hosts_apply()
-	assert_eq(spy.captured.size(), 3)
+	assert_eq(spy.captured.size(), 2)
 	assert_eq(spy.captured[0], {"changes": {"http_port": 23000, "ws_port": 23500}, "reload": true})
 	assert_eq(str(spy.captured[1].changes.excluded_domains), "audio")
 	assert_false(spy.captured[1].changes.has("telemetry_enabled"),
 		"telemetry has its own switch now; applying tool domains must not rewrite it")
-	assert_eq(str(spy.captured[2].changes.allow_hosts), "10.0.0.5")
+	assert_false(spy.captured[1].changes.has("allow_hosts"),
+		"the removed allow-host field has no UI path")
 	dock.free()
 
 
@@ -2991,22 +2984,6 @@ func test_client_transport_tag_tracks_descriptor_shape() -> void:
 	assert_eq(McpDockScript._client_transport_tag("codex"), "attach",
 		"TOML COMMAND_ARRAY clients tag attach too")
 	assert_eq(McpDockScript._client_transport_tag("__missing_client__"), "")
-
-
-func test_windows_ipv6_only_allow_hosts_cannot_apply() -> void:
-	if OS.get_name() != "Windows":
-		skip("Windows-only bind restriction")
-		return
-	_dock._build_ui()
-	var spy := _SettingsApplySpy.new()
-	_dock.settings_apply_requested.connect(spy.on_apply)
-	_dock._allow_hosts_edit.text = "fd00::/8"
-	_dock._refresh_allow_hosts_ui_state()
-	assert_true(_dock._allow_hosts_apply_btn.disabled)
-	assert_true(_dock._allow_hosts_hint.visible)
-	assert_true(_dock._allow_hosts_hint.text.contains("IPv6-only"))
-	_dock._on_allow_hosts_apply()
-	assert_true(spy.captured.is_empty(), "unsupported remote access must not save or restart")
 
 
 func test_unsupported_remote_access_heading_does_not_claim_server_exited() -> void:

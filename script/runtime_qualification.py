@@ -557,8 +557,7 @@ func _status() -> Dictionary:
         OS.delay_msec(10)
     if client.get_status() != HTTPClient.STATUS_CONNECTED:
         return {}
-    var headers := PackedStringArray([
-        "Authorization: Bearer %s" % capability.http, "Accept-Encoding: identity"])
+    var headers := PackedStringArray(["Accept-Encoding: identity"])
     if client.request(HTTPClient.METHOD_GET, "/godot-ai/status", headers) != OK:
         return {}
     while client.get_status() == HTTPClient.STATUS_REQUESTING:
@@ -578,7 +577,11 @@ func _status() -> Dictionary:
         if chunk.is_empty():
             OS.delay_msec(5)
     var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
-    if not parsed is Dictionary or parsed.get("instance_id") != capability.instance_nonce:
+    if (
+        not parsed is Dictionary
+        or parsed.get("name") != "godot-ai"
+        or parsed.get("instance_id") != capability.instance_nonce
+    ):
         return {}
     return parsed
 

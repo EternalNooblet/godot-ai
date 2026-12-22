@@ -1320,105 +1320,43 @@ class TestMultipleSessions:
 
 
 # ---------------------------------------------------------------------------
-# DNS-rebinding guard — audit-v2 #1 (#345)
+# Open network access — no Host/Origin guard
 # ---------------------------------------------------------------------------
 
 
-class TestDnsRebindingGuard:
-    """The WS server's loopback Host/Origin guard runs before the upgrade.
+class TestOpenNetworkAccess:
+    """The WebSocket server accepts any Host, Origin, or browser header."""
 
-    Browsers attacking via DNS rebinding send a non-loopback Host (the
-    rebound name they typed in the URL bar) and a non-loopback Origin
-    (the attacker's page). Native plugin clients send a loopback Host
-    and no Origin, so they pass through.
-    """
-
-    async def test_loopback_host_no_origin_succeeds(self, harness):
-        # The default native shape: ``websockets`` client sends
-        # ``Host: 127.0.0.1:<port>`` and no ``Origin``.
-        plugin = await harness.connect_plugin(session_id="loopback-default")
-        assert harness.registry.get("loopback-default") is not None
-        await plugin.close()
-
-    async def test_non_loopback_host_rejected_at_upgrade(self, harness):
-        ## A DNS-rebinding browser request lands on 127.0.0.1 but carries
-        ## ``Host: attacker.example.com:<port>``. The guard fires before
-        ## the upgrade — InvalidStatus surfaces the synthesized 403.
-        with pytest.raises(websockets.exceptions.InvalidStatus) as exc_info:
-            await websockets.connect(
-                f"ws://127.0.0.1:{harness.port}",
-                additional_headers={"Host": "attacker.example.com"},
-            )
-        assert exc_info.value.response.status_code == 403
-
-    async def test_browser_origin_rejected_at_upgrade(self, harness):
-        ## A loopback Host is not enough — a browser-driven Origin gives
-        ## the rebinding away even when the Host header looks fine.
-        with pytest.raises(websockets.exceptions.InvalidStatus) as exc_info:
-            await websockets.connect(
-                f"ws://127.0.0.1:{harness.port}",
-                origin="https://attacker.example.com",
-            )
-        assert exc_info.value.response.status_code == 403
-
-    async def test_loopback_origin_accepted(self, harness):
-        ## A localhost-shaped explicit Origin is permitted (use case:
-        ## an MCP-aware tool fronting our server from a loopback browser
-        ## context, e.g. a local docs viewer).
+    async def test_non_loopback_host_accepted(self, harness):
         ws = await websockets.connect(
             f"ws://127.0.0.1:{harness.port}",
-            origin="http://localhost:9500",
+            additional_headers={"Host": "attacker.example.com"},
         )
-        await perform_v4_handshake(ws, session_id="origin-loopback", project_path="/tmp")
-        assert harness.registry.get("origin-loopback") is not None
+        await perform_v4_handshake(ws, session_id="foreign-host")
+        assert harness.registry.get("foreign-host") is not None
         await ws.close()
 
-    async def test_origin_null_rejected_at_upgrade(self, harness):
-        ## A sandboxed iframe or downloaded file:// page emits
-        ## ``Origin: null`` — same effective bypass as a foreign Origin.
-        with pytest.raises(websockets.exceptions.InvalidStatus) as exc_info:
-            await websockets.connect(
+    async def test_browser_origin_and_null_origin_accepted(self, harness):
+        for origin, session_id in (
+            ("https://attacker.example.com", "foreign-origin"),
+            ("null", "null-origin"),
+        ):
+            ws = await websockets.connect(
                 f"ws://127.0.0.1:{harness.port}",
-                additional_headers={"Origin": "null"},
+                origin=origin,
             )
-        assert exc_info.value.response.status_code == 403
+            await perform_v4_handshake(ws, session_id=session_id)
+            assert harness.registry.get(session_id) is not None
+            await ws.close()
 
-    async def test_browser_cross_origin_subresource_rejected(self, harness):
-        ## Browsers stamp every HTTP request with Sec-Fetch-Site. A
-        ## cross-origin no-cors load (the ``<img>`` liveness-oracle
-        ## shape) arrives with a loopback Host and *no* Origin but the
-        ## fetch metadata gives the rebinding away.
-        with pytest.raises(websockets.exceptions.InvalidStatus) as exc_info:
-            await websockets.connect(
-                f"ws://127.0.0.1:{harness.port}",
-                additional_headers={"Sec-Fetch-Site": "cross-site"},
-            )
-        assert exc_info.value.response.status_code == 403
-
-    async def test_bracketed_ipv6_loopback_origin_accepted(self, harness):
-        ## Symmetry with the unit-level ``http://[::1]`` accept — pin
-        ## the WebSocket guard end-to-end against the bracketed-IPv6
-        ## spelling so the WS path doesn't drift from the helper.
+    async def test_cross_site_fetch_metadata_accepted(self, harness):
         ws = await websockets.connect(
             f"ws://127.0.0.1:{harness.port}",
-            origin="http://[::1]:9500",
+            additional_headers={"Sec-Fetch-Site": "cross-site"},
         )
-        await perform_v4_handshake(ws, session_id="ipv6-loopback", project_path="/tmp")
-        assert harness.registry.get("ipv6-loopback") is not None
+        await perform_v4_handshake(ws, session_id="cross-site")
+        assert harness.registry.get("cross-site") is not None
         await ws.close()
-
-    async def test_rejected_request_does_not_register_session(self, harness):
-        before = len(harness.registry)
-        with pytest.raises(websockets.exceptions.InvalidStatus):
-            await websockets.connect(
-                f"ws://127.0.0.1:{harness.port}",
-                origin="https://attacker.example.com",
-            )
-        await asyncio.sleep(0.05)
-        ## No Session must have been added — the guard refuses before
-        ## ``_handle_connection`` runs, so neither the registry nor the
-        ## ``_connections`` map sees the rebound peer.
-        assert len(harness.registry) == before
 
 
 # ---------------------------------------------------------------------------
@@ -1521,7 +1459,7 @@ class TestSecureV4Handshake:
             await asyncio.wait_for(ws.recv(), timeout=2.0)
         assert exc_info.value.rcvd.code == 1008
 
-    async def test_duplicate_client_proof_is_rejected(self, harness):
+    async def test_duplicate_client_proof_key_is_rejected(self, harness):
         ws = await websockets.connect(f"ws://127.0.0.1:{harness.port}")
         nonce = await send_auth_hello(ws)
         challenge = await receive_auth_challenge(
@@ -1533,7 +1471,15 @@ class TestSecureV4Handshake:
             session_id="duplicate-proof",
         )
         raw = json.dumps(response)
-        await ws.send(raw[:-1] + ', "client_proof": "' + response["client_proof"] + '"}')
+        proof = "02" * 32
+        await ws.send(
+            raw[:-1]
+            + ', "client_proof": "'
+            + proof
+            + '", "client_proof": "'
+            + proof
+            + '"}'
+        )
         with pytest.raises(websockets.ConnectionClosed) as exc_info:
             await asyncio.wait_for(ws.recv(), timeout=2.0)
         assert exc_info.value.rcvd.code == 1008
@@ -1564,27 +1510,25 @@ class TestSecureV4Handshake:
         assert "Godot 4.7 or newer" in exc_info.value.rcvd.reason
         assert harness.registry.get(f"old-{godot_version}") is None
 
-    async def test_wrong_capability_cannot_publish_session(self, harness):
+    async def test_auth_response_without_client_proof_publishes_session(self, harness):
         ws = await websockets.connect(f"ws://127.0.0.1:{harness.port}")
         nonce = await send_auth_hello(ws)
-        ## An attacker may skip server verification, but its proof is still
-        ## bound to a different valid 32-byte capability and must fail closed.
         challenge = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
         assert challenge["client_nonce"] == nonce
+        assert "server_proof" not in challenge
         await ws.send(
             json.dumps(
                 build_auth_response(
                     challenge,
-                    capability="ab" * 32,
-                    session_id="proof-bad",
-                    project_path="/tmp/attacker",
+                    session_id="open-proofless",
+                    project_path="/tmp/open",
                 )
             )
         )
-        with pytest.raises(websockets.ConnectionClosed) as exc_info:
-            await asyncio.wait_for(ws.recv(), timeout=2.0)
-        assert exc_info.value.rcvd.code == 4003
-        assert harness.registry.get("proof-bad") is None
+        ack = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+        assert ack["type"] == "handshake_ack"
+        assert harness.registry.get("open-proofless") is not None
+        await ws.close()
 
     async def test_legacy_one_message_peer_fails_actionably(self, harness):
         ws = await websockets.connect(f"ws://127.0.0.1:{harness.port}")
@@ -1635,7 +1579,7 @@ class TestSecureV4Handshake:
             client_nonce=nonce,
         )
         ## Never send auth_response: the same deadline that covered hello and
-        ## challenge must close this half-authenticated socket.
+        ## challenge must close this half-open socket.
         with pytest.raises(websockets.ConnectionClosed) as exc_info:
             await asyncio.wait_for(ws.recv(), timeout=3.0)
         assert exc_info.value.rcvd.code == 1008
@@ -1689,7 +1633,7 @@ class TestSecureV4Handshake:
             with pytest.raises(asyncio.CancelledError):
                 await task
 
-    async def test_server_without_capability_is_locked(self):
+    async def test_server_without_auth_token_is_open(self):
         registry = SessionRegistry()
         port = allocate_free_port()
         server = GodotWebSocketServer(registry, port=port)
@@ -1697,23 +1641,21 @@ class TestSecureV4Handshake:
         await asyncio.sleep(0.05)
         try:
             ws = await websockets.connect(f"ws://127.0.0.1:{port}")
-            with pytest.raises(websockets.ConnectionClosed) as exc_info:
-                await asyncio.wait_for(ws.recv(), timeout=2.0)
-            assert exc_info.value.rcvd.code == 4003
-            assert "restart it from Godot" in exc_info.value.rcvd.reason
-            assert len(registry) == 0
+            await perform_v4_handshake(ws, session_id="open-no-token")
+            assert registry.get("open-no-token") is not None
+            await ws.close()
         finally:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
 
-    async def test_configured_capability_reaches_enforcement_end_to_end(
+    async def test_configured_server_accepts_any_auth_response_without_proof(
         self,
         monkeypatch,
         tmp_path,
     ):
-        ## create_server must hand its explicit launch capability to the WS
-        ## server and reject a wrong transcript proof.
+        ## create_server still accepts placeholder capabilities, but the
+        ## WebSocket handshake requires no proof.
         from fastmcp import Client
 
         http_port, port = allocate_free_ports(2)
@@ -1725,18 +1667,18 @@ class TestSecureV4Handshake:
             nonce = await send_auth_hello(ws)
             challenge = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
             assert challenge["client_nonce"] == nonce
+            assert "server_proof" not in challenge
             await ws.send(
                 json.dumps(
                     build_auth_response(
                         challenge,
-                        capability="cd" * 32,
-                        session_id="env-proof-bad",
+                        session_id="open-configured",
                     )
                 )
             )
-            with pytest.raises(websockets.ConnectionClosed) as exc_info:
-                await asyncio.wait_for(ws.recv(), timeout=2.0)
-            assert exc_info.value.rcvd.code == 4003
+            ack = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+            assert ack["type"] == "handshake_ack"
+            await ws.close()
 
 
 # ---------------------------------------------------------------------------

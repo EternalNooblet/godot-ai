@@ -25,26 +25,20 @@ source "$SCRIPT_DIR/_ci_env.sh"
 source "$SCRIPT_DIR/_ci_session_guard.sh"
 
 SERVER_URL="$MCP_SERVER_URL"
-ci_load_http_auth
 readonly MANAGED_RELOAD_TIMEOUT_SECONDS=60
 readonly MANAGED_RELOAD_POLL_SECONDS=0.5
 readonly MCP_CALL_TIMEOUT_SECONDS=90
-HEADERS=()
+HEADERS=(-H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
 SESSION_ID=""
 REQ_ID=0
-
-refresh_http_headers() {
-  HEADERS=(
-    "${HTTP_AUTH_HEADERS[@]}"
-    -H "Content-Type: application/json"
-    -H "Accept: application/json, text/event-stream"
-  )
-}
 
 source "$SCRIPT_DIR/_ci_mcp.sh"
 trap close_mcp_session EXIT
 
-refresh_http_headers
+ci_load_http_discovery || {
+  echo "ERROR: Could not read the server discovery record" >&2
+  exit 1
+}
 
 # Helper: call an MCP tool and extract the content JSON from the SSE response.
 # Prints parsed content to stdout; diagnostics to stderr. Returns 1 on failure.
@@ -97,31 +91,30 @@ mcp_call_or_die() {
 }
 
 wait_for_managed_reload() {
-  local old_capability="$1"
+  local old_instance="$1"
   local old_godot_session="$2"
   local expected_project="$3"
   local deadline=$((SECONDS + MANAGED_RELOAD_TIMEOUT_SECONDS))
-  local candidate_capability=""
-  local initialized_capability=""
+  local candidate_instance=""
+  local initialized_instance=""
   local latest_sessions='{"sessions":[]}'
   local replacement=""
   local selection_status=0
-  local saw_rotated_capability=0
+  local saw_rotated_instance=0
 
   while (( SECONDS < deadline )); do
-    if ci_load_http_auth 2>/dev/null && \
-      [ "$HTTP_AUTH_CAPABILITY" != "$old_capability" ]; then
-      saw_rotated_capability=1
-      if [ "$HTTP_AUTH_CAPABILITY" != "$candidate_capability" ]; then
-        candidate_capability="$HTTP_AUTH_CAPABILITY"
-        initialized_capability=""
+    if ci_load_http_discovery 2>/dev/null && \
+      [ "$HTTP_DISCOVERY_INSTANCE" != "$old_instance" ]; then
+      saw_rotated_instance=1
+      if [ "$HTTP_DISCOVERY_INSTANCE" != "$candidate_instance" ]; then
+        candidate_instance="$HTTP_DISCOVERY_INSTANCE"
+        initialized_instance=""
         close_mcp_session
-        refresh_http_headers
       fi
 
-      if [ "$initialized_capability" != "$candidate_capability" ]; then
+      if [ "$initialized_instance" != "$candidate_instance" ]; then
         if initialize_mcp_session; then
-          initialized_capability="$candidate_capability"
+          initialized_instance="$candidate_instance"
         else
           sleep "$MANAGED_RELOAD_POLL_SECONDS"
           continue
@@ -144,17 +137,17 @@ wait_for_managed_reload() {
           fi
         fi
       else
-        # The capability record can be published just before the new listener
+        # The discovery record can be published just before the new listener
         # is stable. Reinitialize rather than reusing an uncertain HTTP session.
-        initialized_capability=""
+        initialized_instance=""
         close_mcp_session
       fi
     fi
     sleep "$MANAGED_RELOAD_POLL_SECONDS"
   done
 
-  if [ "$saw_rotated_capability" -eq 0 ]; then
-    echo "ERROR: managed reload timed out before the old HTTP capability disappeared" >&2
+  if [ "$saw_rotated_instance" -eq 0 ]; then
+    echo "ERROR: managed reload timed out before the old server instance disappeared" >&2
   else
     echo "ERROR: managed reload timed out before a fresh exact-project session appeared" >&2
     ci_select_replacement_session \
@@ -165,7 +158,7 @@ wait_for_managed_reload() {
 
 accept_reload_result() {
   local result="$1"
-  local old_capability="$2"
+  local old_instance="$2"
   local expected_project="$3"
   local expected_old_session="$TARGET_GODOT_SESSION"
   local parsed
@@ -214,7 +207,7 @@ else:
     echo "External reload completed: ${expected_old_session:0:12}... -> ${new_session_id:0:12}..."
     return 0
   fi
-  wait_for_managed_reload "$old_capability" "$expected_old_session" "$expected_project"
+  wait_for_managed_reload "$old_instance" "$expected_old_session" "$expected_project"
 }
 
 # Initialize MCP session.
@@ -254,10 +247,10 @@ print(f'Created node: {path}')
 
 # --- Step 2: Reload the plugin ---
 echo "Calling editor_reload_plugin..."
-OLD_HTTP_CAPABILITY="$HTTP_AUTH_CAPABILITY"
+OLD_SERVER_INSTANCE="$HTTP_DISCOVERY_INSTANCE"
 RELOAD_RESULT=$(mcp_call_or_die "editor_reload_plugin" editor_reload_plugin '{}')
 if ! accept_reload_result \
-  "$RELOAD_RESULT" "$OLD_HTTP_CAPABILITY" "$EXPECTED_GODOT_PROJECT"; then
+  "$RELOAD_RESULT" "$OLD_SERVER_INSTANCE" "$EXPECTED_GODOT_PROJECT"; then
   exit 1
 fi
 
@@ -343,10 +336,10 @@ fi
 # calls — catches both single-reload and cumulative-state regressions.
 echo "Running 9 more reload iterations..."
 for i in $(seq 2 10); do
-  OLD_HTTP_CAPABILITY="$HTTP_AUTH_CAPABILITY"
+  OLD_SERVER_INSTANCE="$HTTP_DISCOVERY_INSTANCE"
   RELOAD_ITER_RESULT=$(mcp_call_or_die "editor_reload_plugin #$i" editor_reload_plugin '{}')
   if ! accept_reload_result \
-    "$RELOAD_ITER_RESULT" "$OLD_HTTP_CAPABILITY" "$EXPECTED_GODOT_PROJECT"; then
+    "$RELOAD_ITER_RESULT" "$OLD_SERVER_INSTANCE" "$EXPECTED_GODOT_PROJECT"; then
     exit 1
   fi
   # Rotate the post-reload probe across the three reported-stable tools.

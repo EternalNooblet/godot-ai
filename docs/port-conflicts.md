@@ -14,7 +14,10 @@ If Windows shows a packaged client warning, [check the record first](#windows-a-
 For a permanent conflict, choose free, distinct ports in the dock and click
 **Apply and Restart Server**. This changes editor settings shared across
 projects. Reconfigure only the clients that should follow this editor.
-Keep using the authenticated stdio bridge. A saved HTTP URL will fail.
+Both the stdio bridge and direct HTTP URLs use the selected ports; no token is
+needed. For a client whose plugin connects to a remote server, set the
+optional `godot_ai/server_host` Editor Setting instead; leave it empty for the
+default local spawn.
 
 
 For manual changes in **Editor → Editor Settings**, a migrated installation's
@@ -39,11 +42,11 @@ and the server it starts, inside the package's file-system virtualization.
 If such a process is the first to create `%LOCALAPPDATA%\godot-ai`, Windows
 puts the folder in the package's private
 `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\godot-ai` instead. The
-server publishes its private capability record there, where an editor started
-normally cannot see it. Without the record the editor cannot authenticate the
-server, so it treats it as a foreign process. Godot AI does not read records
-from another location and has no capability-directory override on Windows,
-because the record holds a secret.
+server publishes its non-secret discovery record there, where an editor started
+normally cannot see it. Without the record the editor cannot identify the
+server as its own, so it treats it as a foreign process. Godot AI does not read
+records from another location and has no capability-directory override on
+Windows, because the record location is fixed.
 
 **What the dock shows.** When the port is held, no readable record exists,
 and an entry named `http-<port>.json` exists under

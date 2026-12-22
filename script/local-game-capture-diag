@@ -47,15 +47,12 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "script"))
-from _transport_auth import authorization_header  # noqa: E402
 
 DEFAULT_URL = os.environ.get("MCP_SERVER_URL", "http://127.0.0.1:8642/mcp")
 HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json, text/event-stream",
 }
-
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -69,17 +66,17 @@ _OPENER = urllib.request.build_opener(
 )
 
 
-def _validated_loopback_url(url: str) -> str:
-    """Keep this credential-bearing local diagnostic on one loopback origin."""
+def _validated_url(url: str) -> str:
+    """Keep this diagnosis on one explicit HTTP or HTTPS origin."""
 
     parsed = urlsplit(url)
     if (
-        parsed.scheme != "http"
-        or parsed.hostname not in _LOOPBACK_HOSTS
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
     ):
-        raise ValueError("--url must be an unauthenticated http:// loopback URL")
+        raise ValueError("--url must be an HTTP or HTTPS URL without credentials")
     try:
         parsed.port
     except ValueError as exc:
@@ -87,10 +84,13 @@ def _validated_loopback_url(url: str) -> str:
     return url
 
 
+# Backward-compatible name for callers that still import the old helper.
+_validated_loopback_url = _validated_url
+
+
 def _post(url: str, session_id: str | None, body: dict, timeout: float = 10.0) -> dict:
-    url = _validated_loopback_url(url)
+    url = _validated_url(url)
     headers = dict(HEADERS)
-    headers["Authorization"] = authorization_header(url)
     if session_id:
         headers["Mcp-Session-Id"] = session_id
     req = urllib.request.Request(

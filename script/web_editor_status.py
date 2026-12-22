@@ -13,7 +13,6 @@ from fastmcp.client.transports import StreamableHttpTransport
 
 from godot_ai.attach.ensure import probe_backend
 from script._ci_session_guard import _normalized_project_path, _project_for_session, _sessions
-from script._transport_auth import raw_capability
 
 
 async def status(url: str, project: Path) -> str:
@@ -29,7 +28,7 @@ async def status(url: str, project: Path) -> str:
         or endpoint.fragment
     ):
         raise ValueError("Use http://127.0.0.1:PORT/mcp for the web editor")
-    # Use the exact IPv4 listener that probe_backend authenticates, even for localhost.
+    # Use the exact IPv4 listener that probe_backend probes, even for localhost.
     port = endpoint.port
     url = f"http://127.0.0.1:{port}/mcp"
     pin = os.environ.get("GODOT_AI_SESSION_ID", "")
@@ -41,13 +40,11 @@ async def status(url: str, project: Path) -> str:
             raise SystemExit("No server. Clear GODOT_AI_SESSION_ID to launch.") from None
         return "launch"
 
-    # Use the same credential for the proof and the session query, even on rotation.
-    capability = raw_capability(url)
-    if await probe_backend(port, capability, timeout=5) is None:
+    # The status probe and the session query are both unauthenticated.
+    if await probe_backend(port, timeout=5) is None:
         raise RuntimeError("Could not verify the Godot AI backend. Check MCP_SERVER_URL.")
     transport = StreamableHttpTransport(
         url,
-        headers={"Authorization": f"Bearer {capability}"},
         httpx_client_factory=lambda **kw: httpx2.AsyncClient(trust_env=False, **kw),
     )
     async with Client(transport, timeout=5, init_timeout=5) as client:

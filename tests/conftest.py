@@ -19,9 +19,9 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("GODOT_AI_DISABLE_TELEMETRY", "true")
+os.environ.setdefault("GODOT_AI_DISABLE_MDNS", "1")
 
 import asyncio
-import hmac
 import json
 import secrets
 import socket
@@ -34,11 +34,7 @@ import websockets
 from godot_ai.protocol.envelope import WS_PROTOCOL_VERSION
 from godot_ai.sessions.registry import SessionRegistry
 from godot_ai.transport.capability import LaunchCapabilities
-from godot_ai.transport.websocket import (
-    GodotWebSocketServer,
-    websocket_client_proof,
-    websocket_server_proof,
-)
+from godot_ai.transport.websocket import GodotWebSocketServer
 
 TEST_WS_CAPABILITY = "0123456789abcdef" * 4
 TEST_HTTP_CAPABILITY = "test-http-capability-0123456789abcdef"
@@ -46,6 +42,7 @@ TEST_TRANSPORT_CAPABILITIES = LaunchCapabilities(
     http=TEST_HTTP_CAPABILITY,
     websocket=TEST_WS_CAPABILITY,
 )
+## Compatibility metadata only; the HTTP transport requires no authorization.
 TEST_HTTP_AUTH_HEADERS = {"Authorization": f"Bearer {TEST_HTTP_CAPABILITY}"}
 ## Starlette's TestClient reports the peer as ``("testclient", 50000)`` by
 ## default, which the HTTP peer gate refuses: with no ``--allow-host`` it
@@ -178,9 +175,10 @@ async def send_auth_hello(ws, *, client_nonce: str | None = None) -> str:
     return nonce
 
 
-async def receive_auth_challenge(ws, *, capability: str, client_nonce: str) -> dict:
-    """Receive and verify the server before test code discloses metadata."""
+async def receive_auth_challenge(ws, *, capability: str | None = None, client_nonce: str) -> dict:
+    """Receive the server's open handshake challenge (no proof required)."""
 
+    del capability
     raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
     challenge = json.loads(raw)
     assert set(challenge) == {
@@ -189,25 +187,17 @@ async def receive_auth_challenge(ws, *, capability: str, client_nonce: str) -> d
         "client_nonce",
         "server_nonce",
         "server_version",
-        "server_proof",
     }
     assert challenge["type"] == "auth_challenge"
     assert challenge["protocol_version"] == WS_PROTOCOL_VERSION
     assert challenge["client_nonce"] == client_nonce
-    expected = websocket_server_proof(
-        capability,
-        client_nonce=client_nonce,
-        server_nonce=challenge["server_nonce"],
-        server_version=challenge["server_version"],
-    )
-    assert hmac.compare_digest(challenge["server_proof"], expected)
     return challenge
 
 
 def build_auth_response(
     challenge: dict,
     *,
-    capability: str,
+    capability: str | None = None,
     session_id: str,
     godot_version: str = "4.7.0",
     project_path: str = "/tmp/test_project",
@@ -216,9 +206,10 @@ def build_auth_response(
     editor_pid: int = 0,
     server_launch_mode: str = "unknown",
 ) -> dict:
-    """Build the one authenticated v4 metadata frame."""
+    """Build the v4 metadata response without any proof."""
 
-    response = {
+    del capability
+    return {
         "type": "auth_response",
         "protocol_version": WS_PROTOCOL_VERSION,
         "client_nonce": challenge["client_nonce"],
@@ -231,26 +222,12 @@ def build_auth_response(
         "editor_pid": editor_pid,
         "server_launch_mode": server_launch_mode,
     }
-    response["client_proof"] = websocket_client_proof(
-        capability,
-        client_nonce=response["client_nonce"],
-        server_nonce=response["server_nonce"],
-        session_id=session_id,
-        godot_version=godot_version,
-        project_path=project_path,
-        plugin_version=plugin_version,
-        readiness=readiness,
-        editor_pid=editor_pid,
-        server_launch_mode=server_launch_mode,
-        server_version=challenge["server_version"],
-    )
-    return response
 
 
 async def perform_v4_handshake(
     ws,
     *,
-    capability: str = TEST_WS_CAPABILITY,
+    capability: str | None = None,
     session_id: str = "test-session",
     godot_version: str = "4.7.0",
     project_path: str = "/tmp/test_project",
@@ -269,7 +246,6 @@ async def perform_v4_handshake(
     )
     response = build_auth_response(
         challenge,
-        capability=capability,
         session_id=session_id,
         godot_version=godot_version,
         project_path=project_path,

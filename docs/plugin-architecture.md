@@ -5,9 +5,13 @@
 ## Architecture Overview
 
 The AI client launches `godot-ai attach` over stdio. The bridge talks to the
-Python FastMCP server over authenticated HTTP. The editor plugin connects
-to that server over an independently authenticated WebSocket. Both secrets
-live in a private capability record. Keep them out of public snapshots.
+Python FastMCP server over open, unauthenticated HTTP (default port `8642`),
+and the editor plugin connects to that server over a plain, unauthenticated
+WebSocket (default port `9500`). Both listeners bind all interfaces by default.
+The capability record holds only non-secret discovery metadata with fixed
+placeholders; it is not a credential. Remote clients can also use the open HTTP
+endpoint directly or discover servers through mDNS `_godot-ai._tcp.local.`
+(best effort). See the [security model](#security-model).
 
 ## Dispatch
 
@@ -28,42 +32,40 @@ can leave files on disk.
 ## Server lifecycle
 
 One episode serializes startup, adoption, recovery and replacement.
-Discard stale worker completions. Only adopt a compatible backend after
-an authenticated probe. A tokenless v3 status peek can explain a conflict
-in the dock but grants no authority. See [port conflicts](port-conflicts.md)
+Discard stale worker completions. Only adopt a compatible backend after its
+open status probe identifies it. See [port conflicts](port-conflicts.md)
 for the user choices and [self-update](self-update.md) for migration.
 
 The three authority values are deliberately separate:
 
-- `TransportAuthority` contains the HTTP/WS ports, server instance ID, and the
-  two independent private capabilities. Its public snapshot omits both
-  secrets. It permits authenticated communication, not process control.
+- `TransportAuthority` contains the HTTP/WS ports, server instance ID, and
+  public discovery metadata. It carries no secrets and permits communication,
+  not process control.
 - `OwnedProcessGrant` binds a PID to a process fingerprint. `_complete_launch()`
   records the launcher so Stop can end it before the backend publishes its
-  capability record. After proof, `_complete_prove()` replaces that grant with
+  discovery record. Once the backend is identified, the grant is replaced with
   the backend's. Stop and Restart recheck process identity before termination.
 - `ReplacementAuthorization` is created only from an explicit Dock intent. It
   is short-lived, bound to one instance/version/port tuple, and spend-once.
   Re-probing must match that tuple before replacement proceeds.
 
 Possessing transport metadata, seeing a branded status response, or occupying
-the expected port never upgrades into kill authority. A foreign,
-unauthenticated, changed, or otherwise unproven occupant leaves the lifecycle
-in `BLOCKED`.
+the expected port never upgrades into kill authority. A foreign, changed, or
+otherwise incompatible occupant leaves the lifecycle in `BLOCKED`.
 
 An adopted backend remains external. Ordinary teardown drops the transport and
 leaves it running. A plugin-launched backend is stopped only with its matching
 owned-process grant, except when `keep_server_on_exit` is enabled or a live
 attach lease requires continuity; in either case the plugin deliberately
-detaches. Lease counts are finite and authenticated like every other HTTP
-route. During planned teardown the plugin disconnects its socket-loss listener
-before closing the socket. This keeps the authenticated status endpoint
+detaches. Lease counts are finite and every HTTP route, including status and
+leases, is open. During planned teardown the plugin disconnects its socket-loss
+listener before closing the socket. This keeps the open status endpoint
 available until the lifecycle checks for live leases.
 
 On socket loss, probe before launching. A lost connection never authorizes
 stopping a healthy backend. Repeated losses back off for 1, 2, 4, 8 and 16
 seconds. A minute in `READY` resets the budget. Once exhausted, a read-only
-watch can adopt a proven server every minute without starting or stopping one.
+watch can adopt a compatible server every minute without starting or stopping one.
 
 The non-reload CLI backend exits on HTTP accept failure or three consecutive
 failed listener probes after a successful one. A single slow poll under load
@@ -72,7 +74,7 @@ must leave a healthy server running. The probe disarms during shutdown.
 ## Plugin reload
 
 `editor_reload_plugin` disables and re-enables the plugin in the same editor.
-Wait for a distinct authenticated session. Reserve the reload before scanning,
+Wait for a distinct replacement session. Reserve the reload before scanning,
 block nested ticks and stop dispatching new commands until teardown or a scan
 timeout. Already deferred work can remain active. Reject `reload_plugin`
 inside a batch before any commands run.
@@ -121,42 +123,33 @@ the fallback when the editor reports no activity.
 
 ## Security Model
 
-Give Godot AI access only to clients and projects you trust. An authenticated
-client can write project scripts and run code in the editor with your user
-account’s permissions. For example, creating a custom `@tool` resource with
-`resource_manage(op="create")` can run its `_init()` method in the editor
-even when the game is stopped.
+Godot AI exposes an open, unauthenticated control surface on the network. Any
+peer that can reach the HTTP MCP port (`8642` by default) or the editor
+WebSocket port (`9500` by default) can read and write project files and run
+code in the editor with your user account’s permissions. For example, creating
+a custom `@tool` resource with `resource_manage(op="create")` can run its
+`_init()` method in the editor even when the game is stopped. Use Godot AI
+only on a trusted network, or firewall/VPN the two ports if that network is
+shared.
 
-The editor WebSocket always binds `127.0.0.1`; `--allow-host` never widens it.
-The HTTP listener binds `127.0.0.1` unless `--allow-host` names a range, and
-the bind host plus the `FASTMCP_*` transport settings (path, stateless mode,
-JSON responses, FastMCP's own Host guard) are passed explicitly so the
-environment cannot change them. Without `--allow-host` the HTTP peer gate
-also requires a loopback socket peer, so a listener moved off loopback by any
-other means still refuses LAN clients (#1316).
-Loopback is only the first layer. Every v4 backend also has an independent
-32-byte WebSocket capability, published through the private per-port bootstrap
-record.
+Both listeners bind all interfaces by default and require no setup. The HTTP
+MCP endpoint is reachable at `http://<host>:<port>/mcp`; the editor WebSocket
+uses a plain WebSocket handshake. All authentication has been removed: there is
+no bearer capability, token, challenge/proof, HMAC, or authenticated lease
+check. The browser Origin, DNS-rebinding, and `--allow-host`/allow-host guards
+are removed, so browser and remote peers are accepted directly. Status and
+lease HTTP routes are open like the tool endpoint. The plugin still offers the
+port picker and custom ports, and its optional remote `godot_ai/server_host`
+setting connects to a remote server; the default local spawn is unchanged.
 
-The first request to a port never carries the HTTP bearer. The status probe
-sends an HMAC over a fresh challenge, keyed by the record's capability, and
-accepts only a reply with the server's HMAC over that challenge and body
-(#1339; [server lifecycle](#server-lifecycle)). A process that takes the
-port while the backend is down or still starting receives no credential.
+The per-port capability record remains only as non-secret discovery metadata
+with fixed placeholder fields. It is not used for authentication. Servers also
+advertise mDNS service `_godot-ai._tcp.local.` on a best-effort basis for remote
+client discovery; direct URLs and `godot-ai attach` do not depend on mDNS.
 
-One case still sends the bearer to a listener that has not answered the
-proof: a server from 4.4.2 or earlier, which cannot. The editor does so only
-after the operating system shows the listener is the current user's own
-process, which could read the capability record itself. Another user's
-process on the port, or a listener whose owner cannot be read, gets nothing.
-
-The proof authenticates the listener for that probe exchange only. Later
-lease and proxy requests open new connections to the port and send the
-bearer, and nothing binds them to the process that answered the probe. If
-that backend exits and another process takes the port, the next request
-discloses the bearer of the backend that exited. Capabilities are generated
-per launch, so that bearer authorizes nothing on any other backend; the
-exposure is a spent credential, not a live one.
+Process ownership checks are still separate from network access: holding
+metadata, seeing the open status response, or occupying port `8642` never gives
+the plugin authority to stop or replace another process.
 
 ### Project paths: links and `user://`
 

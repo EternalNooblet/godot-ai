@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 WS_PROTOCOL_VERSION = 2
 
 NonceHex = Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
-ProofHex = Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
 SessionId = Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9._@-]{1,128}$")]
 VersionToken = Annotated[StrictStr, Field(min_length=1, max_length=64)]
 
@@ -101,7 +100,7 @@ class AuthenticationHello(BaseModel):
 
 
 class AuthenticatedHandshake(BaseModel):
-    """Editor identity disclosed only after it verifies the server proof."""
+    """Editor identity metadata; no proof or authentication is required."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -109,7 +108,8 @@ class AuthenticatedHandshake(BaseModel):
     protocol_version: Literal[2]
     client_nonce: NonceHex
     server_nonce: NonceHex
-    client_proof: ProofHex
+    ## Accepted for compatibility with older peers and never validated.
+    client_proof: str | None = None
     session_id: SessionId
     godot_version: VersionToken
     project_path: Annotated[StrictStr, Field(min_length=1, max_length=4096)]

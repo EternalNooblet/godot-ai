@@ -114,7 +114,7 @@ All steps run inside the editor, on the main thread except the download.
    releasing normal server startup. Foreign or unprovable entries stay unchanged
    and are reported for explicit Configure. A migration failure is not described
    as a usable connection. The durable success marker is not a pending update on
-   subsequent starts. Backend ownership checks and the authenticated connection
+   subsequent starts. Backend ownership checks and the connection
    are separate from successful file installation.
 10. **Retain.** Backups backing old compiled scripts remain available for the
     lifetime of this editor, including across further in-editor updates. Normal
@@ -129,7 +129,7 @@ A same-major update can temporarily lose its backend while the plugin reloads.
 Bridges from 4.0.4 onward can follow a compatible replacement of the same major;
 this does not promise compatibility for an older process merely because the
 plugin has been updated. Existing lifecycle replacement checks still require
-exact process identity and ownership authority. An unsigned status response or
+exact process identity and ownership authority. A status response or
 an occupied port grants no permission to terminate its owner. Ordinary starts
 and post-update probes allow an occupied listener up to three seconds to answer.
 
@@ -144,8 +144,8 @@ change. Close an unused editor and retry setup.
 Choose **Clients & Tools → Use With This Editor** to switch an AI app.
 The client list shows manual setup instructions for apps such as Zed.
 
-A verified pre-v4 to v4 crossing selects a distinct free loopback HTTP/WS pair
-before capability paths, launch context, or client migration are fixed. The
+A verified pre-v4 to v4 crossing selects a distinct free HTTP/WS pair
+before discovery-record paths, launch context, or client migration are fixed. The
 atomic `godot_ai/v4_endpoint_ports` override is reused by later updated editors;
 legacy port settings remain available to older plugins. Normal v4 updates
 without an override keep their existing custom ports. A malformed override
@@ -153,8 +153,8 @@ blocks startup with an explicit endpoint retry; it does not silently fall back.
 
 The editor can therefore connect to v4 while an old v3 bridge still holds its
 server on the old ports. The migration neither kills that server nor treats its
-status as authenticated. The old bridge cannot authenticate to v4: reload the
-AI client's MCP configuration and reconnect once. An application relaunch is
+status as a compatible v4 backend. The old bridge speaks the v3 contract:
+reload the AI client's MCP configuration and reconnect once. An application relaunch is
 needed only when the host cannot reload that configuration. Repinning a global
 client entry also redirects it away from other projects still using old
 plugins; those projects need their own update or explicit endpoint configuration

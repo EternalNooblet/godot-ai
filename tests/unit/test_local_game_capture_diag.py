@@ -16,24 +16,32 @@ MODULE = runpy.run_path(str(SCRIPT))
         "http://127.0.0.1:8000/mcp",
         "http://localhost:8000/mcp",
         "http://[::1]:8000/mcp",
+        "https://127.0.0.1:8000/mcp",
+        "http://example.com:8000/mcp",
     ),
 )
-def test_diagnostic_accepts_only_credential_safe_loopback_urls(url: str) -> None:
+def test_diagnostic_accepts_credential_free_urls(url: str) -> None:
+    assert MODULE["_validated_url"](url) == url
     assert MODULE["_validated_loopback_url"](url) == url
 
 
 @pytest.mark.parametrize(
     "url",
     (
-        "https://127.0.0.1:8000/mcp",
-        "http://example.com:8000/mcp",
+        "ftp://127.0.0.1:8000/mcp",
         "http://user:pass@127.0.0.1:8000/mcp",
         "http://127.0.0.1:not-a-port/mcp",
+        "https:///mcp",
     ),
 )
-def test_diagnostic_rejects_urls_that_could_expose_the_capability(url: str) -> None:
+def test_diagnostic_rejects_malformed_or_credentialed_urls(url: str) -> None:
     with pytest.raises(ValueError):
-        MODULE["_validated_loopback_url"](url)
+        MODULE["_validated_url"](url)
+
+
+def test_diagnostic_headers_require_no_authorization() -> None:
+    assert "Authorization" not in MODULE["HEADERS"]
+    assert "Bearer" not in repr(MODULE["HEADERS"])
 
 
 def test_diagnostic_disables_redirect_following() -> None:

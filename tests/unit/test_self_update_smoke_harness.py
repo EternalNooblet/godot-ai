@@ -865,9 +865,6 @@ class _StatusHandler(BaseHTTPRequestHandler):
         if self.path != "/godot-ai/status":
             self.send_error(404)
             return
-        if self.headers.get("Authorization") != f"Bearer {HTTP_CAPABILITY}":
-            self.send_error(401)
-            return
         body = json.dumps(self.payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

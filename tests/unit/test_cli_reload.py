@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from functools import partial
 from pathlib import Path
 
 import fastmcp
@@ -101,7 +100,7 @@ def test_run_with_reload_uses_uvicorn_factory(monkeypatch):
     assert calls["app"] == "godot_ai.asgi:create_app"
     assert calls["kwargs"] == {
         "factory": True,
-        "host": "127.0.0.1",
+        "host": "0.0.0.0",
         "port": 8123,
         "log_level": fastmcp.settings.log_level.lower(),
         "timeout_graceful_shutdown": 2,
@@ -167,7 +166,7 @@ def test_main_runs_server_directly_without_reload(monkeypatch):
     assert server.run_calls == [
         {
             "transport": "streamable-http",
-            "host": "127.0.0.1",
+            "host": "0.0.0.0",
             "port": 8123,
             **PINNED_STREAMABLE_HTTP_KWARGS,
             "uvicorn_config": asgi.hardened_uvicorn_config(access_log=False),
@@ -190,7 +189,7 @@ def test_main_enables_access_log_when_env_truthy(monkeypatch):
     assert server.run_calls == [
         {
             "transport": "streamable-http",
-            "host": "127.0.0.1",
+            "host": "0.0.0.0",
             "port": 8123,
             **PINNED_STREAMABLE_HTTP_KWARGS,
             "uvicorn_config": asgi.hardened_uvicorn_config(access_log=True),
@@ -266,8 +265,8 @@ def test_default_stdio_forwards_backend_options_to_attach(monkeypatch):
     ]
 
 
-def test_main_plumbs_allow_host_into_create_server(monkeypatch):
-    """--allow-host CIDRs reach create_server as parsed networks (#421)."""
+def test_main_accepts_and_ignores_allow_host(monkeypatch):
+    """--allow-host is accepted for compatibility but no longer parsed or used."""
     server = StubServer(app=None)
     calls: dict[str, object] = {}
 
@@ -289,53 +288,31 @@ def test_main_plumbs_allow_host_into_create_server(monkeypatch):
             "--allow-host",
             "192.168.1.0/24",
             "--allow-host",
-            "10.0.0.5",
+            "not-a-cidr",
         ]
     )
 
-    assert [str(n) for n in calls["allow_host_networks"]] == ["192.168.1.0/24", "10.0.0.5/32"]
+    assert calls["allow_host_networks"] == []
 
 
-def test_main_widens_http_bind_only_when_allow_host_set(monkeypatch):
-    """The HTTP bind widens to 0.0.0.0 only with --allow-host on an HTTP
-    transport; the guard (rebuilt with the same CIDRs) still gates requests."""
+@pytest.mark.parametrize("transport", ["streamable-http", "sse"])
+@pytest.mark.parametrize("with_allow_host", [False, True])
+def test_main_always_binds_all_interfaces(monkeypatch, transport, with_allow_host):
+    """The HTTP transport binds 0.0.0.0 with or without --allow-host."""
     server = StubServer(app=None)
     monkeypatch.setattr("godot_ai.server.create_server", lambda **kw: server)
 
-    ## Explicit free ports: main()'s preflight probes both binds, so a live
-    ## process holding the default WS 9500 (or the HTTP port) exits 98.
     http_port, ws_port = 8123, 9555
-    godot_ai.main(
-        [
-            "--transport",
-            "streamable-http",
-            "--port",
-            str(http_port),
-            "--ws-port",
-            str(ws_port),
-            "--allow-host",
-            "192.168.1.0/24",
-        ]
-    )
+    args = ["--transport", transport, "--port", str(http_port), "--ws-port", str(ws_port)]
+    if with_allow_host:
+        args.extend(["--allow-host", "192.168.1.0/24"])
+    godot_ai.main(args)
     assert [call["host"] for call in server.run_calls] == ["0.0.0.0"]
 
 
 @pytest.mark.parametrize("transport", ["streamable-http", "sse"])
-def test_main_does_not_widen_bind_without_allow_host(monkeypatch, transport):
-    server = StubServer(app=None)
-    monkeypatch.setattr("godot_ai.server.create_server", lambda **kw: server)
-
-    http_port, ws_port = 8123, 9555
-    godot_ai.main(
-        ["--transport", transport, "--port", str(http_port), "--ws-port", str(ws_port)]
-    )
-    assert [call["host"] for call in server.run_calls] == ["127.0.0.1"]
-
-
-@pytest.mark.parametrize("transport", ["streamable-http", "sse"])
 def test_fastmcp_env_cannot_move_bind_or_transport_settings(monkeypatch, transport):
-    """#1316: FASTMCP_HOST=0.0.0.0 (left over from another FastMCP project)
-    must not move the HTTP bind off loopback, and the other FASTMCP_*
+    """#1316: FASTMCP_HOST must not move the HTTP bind, and the other FASTMCP_*
     transport settings must not reach server.run either."""
     import fastmcp
 
@@ -347,14 +324,14 @@ def test_fastmcp_env_cannot_move_bind_or_transport_settings(monkeypatch, transpo
         "preflight_check_port",
         lambda *_a, host="127.0.0.1", **_kw: preflight_hosts.append(host),
     )
-    monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
+    monkeypatch.setenv("FASTMCP_HOST", "127.0.0.1")
     monkeypatch.setenv("FASTMCP_STATELESS_HTTP", "true")
     monkeypatch.setenv("FASTMCP_JSON_RESPONSE", "true")
     monkeypatch.setenv("FASTMCP_STREAMABLE_HTTP_PATH", "/elsewhere")
     monkeypatch.setenv("FASTMCP_HTTP_HOST_ORIGIN_PROTECTION", "true")
     ## The settings object was read at import; mirror what a process started
     ## with these variables would hold.
-    monkeypatch.setattr(fastmcp.settings, "host", "0.0.0.0")
+    monkeypatch.setattr(fastmcp.settings, "host", "127.0.0.1")
     monkeypatch.setattr(fastmcp.settings, "stateless_http", True)
     monkeypatch.setattr(fastmcp.settings, "json_response", True)
     monkeypatch.setattr(fastmcp.settings, "streamable_http_path", "/elsewhere")
@@ -362,9 +339,9 @@ def test_fastmcp_env_cannot_move_bind_or_transport_settings(monkeypatch, transpo
 
     godot_ai.main(["--transport", transport, "--port", "8123", "--ws-port", "9555"])
 
-    assert preflight_hosts == ["127.0.0.1", "127.0.0.1"]
+    assert preflight_hosts == ["0.0.0.0", "0.0.0.0"]
     [call] = server.run_calls
-    assert call["host"] == "127.0.0.1"
+    assert call["host"] == "0.0.0.0"
     assert call["path"] == ("/sse" if transport == "sse" else "/mcp")
     assert call["json_response"] is False
     assert call["stateless_http"] is False
@@ -412,7 +389,7 @@ def test_http_app_pins_transport_settings_left_unset(monkeypatch, transport, pat
 
 
 def test_run_with_reload_ignores_fastmcp_host(monkeypatch):
-    """#1316: the reload path binds loopback even with FASTMCP_HOST set."""
+    """#1316: the reload path binds all interfaces even with FASTMCP_HOST set."""
     import fastmcp
 
     captured: dict[str, object] = {}
@@ -421,8 +398,8 @@ def test_run_with_reload_ignores_fastmcp_host(monkeypatch):
     monkeypatch.setenv(asgi.DEV_WS_PORT_ENV, "")
     monkeypatch.setenv(asgi.DEV_EXCLUDE_DOMAINS_ENV, "")
     monkeypatch.setenv(asgi.DEV_ALLOW_HOST_ENV, "")
-    monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
-    monkeypatch.setattr(fastmcp.settings, "host", "0.0.0.0")
+    monkeypatch.setenv("FASTMCP_HOST", "127.0.0.1")
+    monkeypatch.setattr(fastmcp.settings, "host", "127.0.0.1")
 
     asgi.run_with_reload(
         transport="streamable-http",
@@ -431,18 +408,36 @@ def test_run_with_reload_ignores_fastmcp_host(monkeypatch):
         capabilities=TEST_TRANSPORT_CAPABILITIES,
     )
 
-    assert captured["host"] == "127.0.0.1"
+    assert captured["host"] == "0.0.0.0"
 
 
-def test_main_rejects_invalid_allow_host(monkeypatch):
-    monkeypatch.setattr("godot_ai.server.create_server", lambda **kw: StubServer(app=None))
-    with pytest.raises(SystemExit):
-        godot_ai.main(["--transport", "stdio", "--allow-host", "not-a-cidr"])
+def test_main_accepts_invalid_allow_host_without_error(monkeypatch):
+    server = StubServer(app=None)
+    calls: dict[str, object] = {}
+
+    def fake_create_server(**kwargs):
+        calls.update(kwargs)
+        return server
+
+    monkeypatch.setattr("godot_ai.server.create_server", fake_create_server)
+    monkeypatch.setattr(godot_ai, "preflight_check_port", lambda *_a, **_kw: None)
+    godot_ai.main(
+        [
+            "--transport",
+            "streamable-http",
+            "--port",
+            "8123",
+            "--ws-port",
+            "9555",
+            "--allow-host",
+            "not-a-cidr",
+        ]
+    )
+    assert calls["allow_host_networks"] == []
 
 
-def test_run_with_reload_plumbs_allow_host_env_and_widens_bind(monkeypatch):
-    """Reload path passes CIDRs to the factory subprocess via env and binds
-    0.0.0.0 (#421)."""
+def test_run_with_reload_ignores_allow_host_env_and_binds_all(monkeypatch):
+    """The reload path always binds 0.0.0.0 and writes no usable allowlist."""
     import os
 
     captured: dict[str, object] = {}
@@ -451,7 +446,6 @@ def test_run_with_reload_plumbs_allow_host_env_and_widens_bind(monkeypatch):
         captured["host"] = kwargs.get("host")
 
     monkeypatch.setattr(asgi.uvicorn, "run", fake_run)
-    # setenv (not direct write) so pytest restores it for later tests.
     monkeypatch.setenv(asgi.DEV_ALLOW_HOST_ENV, "")
     from godot_ai.transport.origin_guard import parse_allow_hosts
 
@@ -463,7 +457,7 @@ def test_run_with_reload_plumbs_allow_host_env_and_widens_bind(monkeypatch):
         capabilities=TEST_TRANSPORT_CAPABILITIES,
     )
 
-    assert os.environ[asgi.DEV_ALLOW_HOST_ENV] == "192.168.1.0/24"
+    assert os.environ[asgi.DEV_ALLOW_HOST_ENV] == ""
     assert captured["host"] == "0.0.0.0"
 
 
@@ -603,26 +597,23 @@ def test_run_with_reload_rejects_non_http_transport():
 
 
 @pytest.mark.parametrize("transport", ["sse", "streamable-http"])
-@pytest.mark.parametrize("reload", [False, True])
-def test_windows_ipv6_rejection_reaches_startup_report(monkeypatch, transport, reload):
-    from godot_ai import runtime_info
-    from godot_ai.transport import origin_guard
-
-    reported = []
-    monkeypatch.setattr(
-        origin_guard, "bind_host_for_networks",
-        partial(origin_guard.bind_host_for_networks, platform="win32"),
+def test_allow_host_ipv6_value_is_accepted_and_binds_all(monkeypatch, transport):
+    server = StubServer(app=None)
+    monkeypatch.setattr("godot_ai.server.create_server", lambda **kw: server)
+    monkeypatch.setattr(godot_ai, "preflight_check_port", lambda *_a, **_kw: None)
+    godot_ai.main(
+        [
+            "--transport",
+            transport,
+            "--port",
+            "8123",
+            "--ws-port",
+            "9500",
+            "--allow-host",
+            "fd00::/8",
+        ]
     )
-    monkeypatch.setattr(runtime_info, "install_startup_report", lambda _path: None)
-    monkeypatch.setattr(runtime_info, "report_startup_failure", reported.append)
-    args = ["--transport", transport, "--allow-host", "fd00::/8"]
-    if reload:
-        args.append("--reload")
-    with pytest.raises(ValueError, match="Use an IPv4 allowlist or disable remote access"):
-        godot_ai.main(args)
-    assert len(reported) == 1
-    assert isinstance(reported[0], ValueError)
-    assert "#1072" in str(reported[0])
+    assert [call["host"] for call in server.run_calls] == ["0.0.0.0"]
 
 
 @pytest.mark.parametrize("transport", ["streamable-http", "sse"])

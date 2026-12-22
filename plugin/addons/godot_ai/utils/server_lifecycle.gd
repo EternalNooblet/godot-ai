@@ -27,7 +27,7 @@ const RECOVERING := "RECOVERING"
 ## A Windows update took 25.262 s from the child's port-wait phase until the
 ## incumbent released the port. Keep time for those exact identity checks
 ## and termination before the child gives up. Python caps this at the same
-## 60 s; the later capability proof has its own 180 s deadline.
+## 60 s; the later capability record wait has its own 180 s deadline.
 const REPLACEMENT_WAIT_FOR_PORT_MS := 60_000
 ## How long the replacement gives its launched server to reach that port
 ## wait before it kills the occupant. The launch may be uvx installing the
@@ -45,15 +45,8 @@ const REPLACE := "REPLACE"
 const STOP := "STOP"
 
 const STATUS_PATH := "/godot-ai/status"
-## Status proof (#1339); the Python side is transport/status_proof.py.
-const STATUS_PROOF_SCHEME := "GodotAI-Status-Proof"
-const STATUS_CHALLENGE_HEADER := "X-Godot-AI-Status-Challenge"
-const STATUS_PROOF_HEADER := "x-godot-ai-status-proof"
-const STATUS_PROOF_SUPPORT_HEADER := "x-godot-ai-status-proof-version"
-const STATUS_REQUEST_DOMAIN := "godot-ai-status-request-v1\n"
-const STATUS_RESPONSE_DOMAIN := "godot-ai-status-response-v1\n"
 ## Normal starts and recovery need the same settling window as post-update
-## adoption. A healthy authenticated status response can take over a second.
+## adoption. A healthy status response can take over a second.
 const DEFAULT_PROBE_TIMEOUT_MS := 3000
 const STALE_PRE_V4_HINT := "stale_pre_v4_server"
 ## Wording-only hint: a Windows MSIX-packaged AI client keeps a private copy
@@ -79,7 +72,7 @@ const _LAUNCHER_NOISE_PREFIXES: Array[String] = [
 ]
 const REPLACEMENT_TTL_MS := 15_000
 const IDENTITY_CAPTURE_STAGES := ["launch", "first_server", "final_server"]
-## An authenticated endpoint that drops (a late keepalive, a server restart)
+## An endpoint connection that drops (a late keepalive, a server restart)
 ## is re-probed automatically with this backoff, each attempt re-proving the
 ## server exactly as a start does; after the last one the block stays until
 ## the dock's Restart (#962). A server that stays ready this long earns a
@@ -127,6 +120,7 @@ func configure(plan: Dictionary) -> void:
 	_plan = plan.duplicate(true)
 	_plan["http_port"] = int(_plan.get("http_port", ClientConfigurator.DEFAULT_HTTP_PORT))
 	_plan["ws_port"] = int(_plan.get("ws_port", ClientConfigurator.DEFAULT_WS_PORT))
+	_plan["server_host"] = str(_plan.get("server_host", "")).strip_edges()
 	_plan["expected_version"] = str(_plan.get("expected_version", ""))
 	_plan["capability_path"] = str(_plan.get("capability_path", ""))
 	_plan["probe_timeout_ms"] = int(_plan.get("probe_timeout_ms", DEFAULT_PROBE_TIMEOUT_MS))
@@ -152,11 +146,6 @@ func _begin_start_episode(existing_id := 0, probe := true) -> void:
 	_adoption_watch_episode = 0
 	_replacement_authorization = null
 	_transport = null
-	var config_error := McpAllowHosts.configuration_error(str(_plan.get("allow_hosts", "")))
-	if not config_error.is_empty():
-		_block_without_effect("unsupported_remote_access", config_error)
-		startup_finished.emit("blocked:unsupported_remote_access")
-		return
 	if existing_id <= 0:
 		_next_episode_id += 1
 		existing_id = _next_episode_id
@@ -177,6 +166,14 @@ func _begin_start_episode(existing_id := 0, probe := true) -> void:
 		"proof_stage_attempts": {"launch": 0, "first_server": 0, "final_server": 0},
 	}
 	_publish()
+	if ClientConfigurator.is_remote_server_host(str(_plan.get("server_host", ""))):
+		## A remote server is not spawned, probed or proven locally. Dial its
+		## configured WebSocket port directly; the handshake validates version.
+		var remote_transport := Authority.TransportAuthority.new(
+			int(_plan.http_port), int(_plan.ws_port), "", "", ""
+		)
+		_ready("remote", remote_transport, "")
+		return
 	if not probe:
 		return
 	_request_effect(PROBE, {
@@ -620,8 +617,6 @@ func _complete_launch(result: Dictionary) -> void:
 	var launch := {
 		"pid": pid,
 		"fingerprint": fingerprint,
-		"http_capability": str(result.get("http_capability", "")),
-		"ws_capability": str(result.get("ws_capability", "")),
 		"baseline_instance_id": str(result.get("baseline_instance_id", "")),
 	}
 	_process_grant = _owned_process_grant(pid, fingerprint)
@@ -749,6 +744,8 @@ func _ready(kind: String, transport, version: String) -> void:
 		print("MCP | started server (PID %d)" % get_server_pid())
 	elif kind == "adopted":
 		print("MCP | adopted external server")
+	elif kind == "remote":
+		print("MCP | connecting to remote server %s" % str(_plan.get("server_host", "")))
 	transport_ready.emit(transport.ws_port(), transport.ws_capability())
 	startup_finished.emit(kind)
 
@@ -849,8 +846,6 @@ func _adopt_cancelled_launch(cancelled: Dictionary) -> bool:
 	_episode["launch"] = {
 		"pid": int(result.get("pid", 0)),
 		"fingerprint": str(result.get("fingerprint", "")),
-		"http_capability": str(result.get("http_capability", "")),
-		"ws_capability": str(result.get("ws_capability", "")),
 		"baseline_instance_id": str(result.get("baseline_instance_id", "")),
 	}
 	return true
@@ -923,7 +918,7 @@ func _effect_probe(payload: Dictionary) -> Dictionary:
 	var listeners := PortResolver.windows_listener_snapshot() if OS.get_name() == "Windows" else {}
 	var capability := _read_capability(port)
 	var live := _probe_with_capability(port, capability, int(payload.timeout_ms), listeners)
-	if _authenticated_status_matches_record(live, capability):
+	if _status_matches_record(live, capability):
 		var version := str(live.get("version", ""))
 		var ws_port := int(live.get("ws_port", 0))
 		if _server_status_compatibility(version, expected_version, ws_port, expected_ws_port).get("compatible", false):
@@ -932,7 +927,7 @@ func _effect_probe(payload: Dictionary) -> Dictionary:
 				or not grant.matches(int(grant.process_id()), PortResolver.process_fingerprint(int(grant.process_id())))
 			):
 				return _blocked_probe_result("process_authority_mismatch", port, live, false,
-					"the authenticated endpoint does not match the managed process; click Restart to retry")
+					"the status endpoint does not match the managed process; click Restart to retry")
 			return {
 				"outcome": "compatible",
 				"owned_disposition": disposition,
@@ -981,7 +976,7 @@ func _effect_probe(payload: Dictionary) -> Dictionary:
 	}
 
 
-## Why an existing capability record did not authenticate the occupant, so a
+## Why an existing connection record did not identify the occupant, so a
 ## "held by another process" report can be acted on. Empty when there was no
 ## record to try, or when the probe succeeded and the mismatch is elsewhere.
 static func _record_probe_failure_detail(capability: Dictionary, live: Dictionary) -> String:
@@ -992,18 +987,8 @@ static func _record_probe_failure_detail(capability: Dictionary, live: Dictionar
 		if str(live.get("name", "")) != "godot-ai":
 			return "a godot-ai record for this port exists, but the listener did not answer as godot-ai"
 		return "a godot-ai record for this port exists, but it belongs to a different server instance"
-	if bool(live.get("pre_proof_server", false)) and bool(live.get("legacy_bearer", false)):
-		return (
-			"an older Godot AI server holds this port, but it did not accept this port's record (%s). " % error
-			+ "Quit the AI client keeping it alive, or stop that server, then click Restart"
-		)
-	if bool(live.get("pre_proof_server", false)):
-		return (
-			"an older Godot AI server holds this port and cannot prove its identity, so this plugin will not send it a credential. "
-			+ "Quit the AI client keeping it alive, or stop that server, then click Restart"
-		)
 	if error == "unproven_listener":
-		return "a godot-ai record for this port exists, but the listener could not prove it holds that record's credential"
+		return "a godot-ai record for this port exists, but the listener could not be identified as that server"
 	return "a godot-ai record for this port exists, but its status probe failed: %s" % error
 
 
@@ -1061,7 +1046,7 @@ static func _native_path(path: String) -> String:
 ## simply repeated on the endpoint recovery budget (TRANSIENT_PROBE_REASONS).
 static func _occupant_identity_unproven(capability: Dictionary, live: Dictionary) -> bool:
 	return (
-		not str(capability.get("http", "")).is_empty()
+		not str(capability.get("instance_nonce", "")).is_empty()
 		and not bool(live.get("reachable", false))
 	)
 
@@ -1128,7 +1113,7 @@ func _effect_launch(payload: Dictionary) -> Dictionary:
 	## report is never another launch's.
 	var launch_id := "%d-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec(), randi()]
 	environment["GODOT_AI_LAUNCH_ID"] = launch_id
-	var spawned := spawn_capability_process(str(server_command[0]), args, environment)
+	var spawned := spawn_server_process(str(server_command[0]), args, environment)
 	var pid := int(spawned.pid)
 	if pid <= 1:
 		return {"ok": false, "reason": "launch_failed", "message": "The server process could not be launched."}
@@ -1157,8 +1142,6 @@ func _effect_launch(payload: Dictionary) -> Dictionary:
 		),
 		"pid": pid,
 		"fingerprint": fingerprint,
-		"http_capability": spawned.http,
-		"ws_capability": spawned.websocket,
 		"baseline_instance_id": str(payload.get("baseline_instance_id", "")),
 		"launch_id": launch_id,
 	}
@@ -1456,15 +1439,10 @@ func _effect_prove(payload: Dictionary) -> Dictionary:
 	var capability := _read_capability(port)
 	if capability.is_empty() or str(capability.get("instance_nonce", "")) == str(payload.get("baseline_instance_id", "")):
 		return _proof_pending("capability_record", stage_attempts)
-	if (
-		str(capability.get("http", "")) != str(payload.get("http_capability", ""))
-		or str(capability.get("websocket", "")) != str(payload.get("ws_capability", ""))
-	):
-		return _proof_pending("capability_pair", stage_attempts)
 	var listeners := PortResolver.windows_listener_snapshot() if OS.get_name() == "Windows" else {}
 	var live := _probe_with_capability(port, capability, int(payload.timeout_ms), listeners)
-	if not _authenticated_status_matches_record(live, capability):
-		return _proof_pending("authenticated_status", stage_attempts)
+	if not _status_matches_record(live, capability):
+		return _proof_pending("capability_record", stage_attempts)
 	var version := str(live.get("version", ""))
 	var ws_port := int(live.get("ws_port", 0))
 	if not _server_status_compatibility(
@@ -1506,8 +1484,8 @@ func _effect_prove(payload: Dictionary) -> Dictionary:
 	if fingerprint.is_empty():
 		return _identity_mismatch("process_fingerprint", stage_attempts, first_capture)
 	## Close every capture window before minting process authority. The same
-	## launch-lineage PID must still own the listener, the private capability
-	## record must still name the authenticated instance, and the process
+	## launch-lineage PID must still own the listener, the connection record
+	## must still name the instance, and the process
 	## fingerprint must remain unchanged after the final probe.
 	var final_capability := _read_capability(port)
 	var final_live := _probe_with_capability(port, final_capability, int(payload.timeout_ms), listeners)
@@ -1527,7 +1505,7 @@ func _effect_prove(payload: Dictionary) -> Dictionary:
 		return _identity_mismatch("final_capture_window", stage_attempts, final_capture)
 	if (
 		final_capability != capability
-		or not _authenticated_status_matches_record(final_live, final_capability)
+		or not _status_matches_record(final_live, final_capability)
 		or str(final_live.get("instance_id", "")) != str(live.get("instance_id", ""))
 	):
 		return _proof_pending("final_capture_window", stage_attempts)
@@ -1744,15 +1722,12 @@ func _launched_server_kill_grant(payload: Dictionary, launch_pid: int) -> Dictio
 	):
 		return {}
 	var capability := _read_capability(port)
-	if (
-		str(capability.get("http", "")) != str(launch.get("http_capability", ""))
-		or str(capability.get("websocket", "")) != str(launch.get("ws_capability", ""))
-	):
+	if capability.is_empty():
 		return {}
 	var live := _probe_with_capability(
 		port, capability, int(payload.get("timeout_ms", DEFAULT_PROBE_TIMEOUT_MS))
 	)
-	if not _authenticated_status_matches_record(live, capability):
+	if not _status_matches_record(live, capability):
 		return {}
 	var exact := PortResolver.capture_process_kill_grant(server_pid, true)
 	if exact.is_empty():
@@ -1792,8 +1767,6 @@ func _prove_payload() -> Dictionary:
 		"server_command": _plan.get("server_command", []),
 		"worktree_src": str(_plan.get("worktree_src", "")),
 		"ambient_pythonpath": str(_plan.get("ambient_pythonpath", "")),
-		"http_capability": str(launch.get("http_capability", "")),
-		"ws_capability": str(launch.get("ws_capability", "")),
 		"baseline_instance_id": str(launch.get("baseline_instance_id", "")),
 		"grant": _process_grant,
 		"proof_stage_attempts": _episode.get(
@@ -1817,7 +1790,7 @@ func _probe_current_transport() -> Dictionary:
 		return {}
 	return _probe_with_capability(
 		_transport.http_port(),
-		{"http": _transport.http_capability()},
+		{"instance_nonce": _transport.server_instance_id()},
 		int(_plan.get("probe_timeout_ms", DEFAULT_PROBE_TIMEOUT_MS)),
 	)
 
@@ -1840,7 +1813,7 @@ static func probe_update_peer(port: int, ws_port: int, path: String, version: St
 
 static func is_update_peer(live: Dictionary, record: Dictionary, ws_port: int, version: String) -> bool:
 	return (
-		_authenticated_status_matches_record(live, record)
+		_status_matches_record(live, record)
 		and live.get("version") == version
 		and live.get("owner_type") == "plugin"
 		and live.get("ws_port") == ws_port
@@ -1854,16 +1827,13 @@ static func probe_live_server_status(
 	return _probe_with_capability(port, capability, timeout_ms)
 
 
-## `own_listener` replaces the operating-system ownership check in tests.
+## Status probe is a plain GET; `_capability`/`_own_listener` remain only for
+## caller/test compatibility.
 static func _probe_with_capability(
-	port: int, capability: Dictionary, timeout_ms: int, listeners: Dictionary = {},
-	own_listener: Callable = Callable(),
+	port: int, _capability: Dictionary, timeout_ms: int, listeners: Dictionary = {},
+	_own_listener: Callable = Callable(),
 ) -> Dictionary:
 	var result := _empty_status_result()
-	var http_capability := str(capability.get("http", ""))
-	if http_capability.is_empty():
-		result.error = "missing_capability"
-		return result
 	## Windows can otherwise spend the whole connect deadline on an unbound
 	## loopback port. This is only an unreachable probe; callers still check
 	## occupancy and prove any later listener before using it.
@@ -1873,47 +1843,17 @@ static func _probe_with_capability(
 	):
 		result.error = "port_unbound"
 		return result
-	var began := Time.get_ticks_msec()
-	result = _status_exchange(port, http_capability, timeout_ms, false)
-	var exchange_ms := Time.get_ticks_msec() - began
-	if not bool(result.get("pre_proof_server", false)):
-		return result
-	## A server from before the status proof (4.4.2 or earlier) can only be
-	## verified with the bearer. It is sent only once the operating system
-	## shows the port's listener as the current user's own process, which
-	## could read the capability record anyway. An update relies on this:
-	## the server an attached AI client keeps alive across it is that old
-	## version, and it must be authenticated to be replaced. The check and
-	## the request are not atomic; a bearer sent after the listener changed
-	## belongs to the instance that just left the port. Both exchanges share
-	## one `timeout_ms`, so a slow listener cannot stretch the probe; the
-	## ownership lookup is the editor's own work and is not counted.
-	var own: bool = (
-		bool(own_listener.call(port)) if own_listener.is_valid()
-		else PortResolver.port_listeners_are_own(port)
-	)
-	var remaining_ms := timeout_ms - exchange_ms
-	if not own or remaining_ms <= 0:
-		return result
-	var legacy := _status_exchange(port, http_capability, remaining_ms, true)
-	legacy["legacy_bearer"] = true
-	## A refused or failed bearer still came from an older server; keep that
-	## for the block's explanation.
-	if not bool(legacy.get("reachable", false)):
-		legacy["pre_proof_server"] = true
-	return legacy
+	return _status_exchange(port, timeout_ms)
 
 
 static func _empty_status_result() -> Dictionary:
 	return {"reachable": false, "name": "", "version": "", "ws_port": 0, "instance_id": "", "status_code": 0, "error": ""}
 
 
-## One status request. With `legacy_bearer` false it carries the keyed proof
-## and believes only a proven reply. With it true it carries the bearer, as
-## 4.4.2 and earlier expect; `_probe_with_capability` alone decides that.
-static func _status_exchange(
-	port: int, http_capability: String, timeout_ms: int, legacy_bearer: bool
-) -> Dictionary:
+## One unauthenticated GET /godot-ai/status request. No Authorization,
+## challenge, or proof headers are sent; identity is checked by the caller
+## against the connection record's instance id.
+static func _status_exchange(port: int, timeout_ms: int) -> Dictionary:
 	var result := _empty_status_result()
 	var client := HTTPClient.new()
 	var error := client.connect_to_host("127.0.0.1", port)
@@ -1930,29 +1870,13 @@ static func _status_exchange(
 	if client.get_status() != HTTPClient.STATUS_CONNECTED:
 		result.error = "connect_status_%d" % client.get_status()
 		return result
-	## The listener is not yet known to be a godot-ai server, so the request
-	## carries a keyed proof over a fresh challenge instead of the bearer
-	## (#1339), and only a reply carrying the server's proof over the same
-	## challenge and body is believed. `legacy_bearer` is the one exception.
-	var challenge := Crypto.new().generate_random_bytes(16).hex_encode()
-	var request_proof := status_request_proof(http_capability, challenge)
-	if request_proof.is_empty():
-		result.error = "proof_unavailable"
-		return result
-	var headers := [
-		"Accept: application/json",
-		"Authorization: %s %s" % [STATUS_PROOF_SCHEME, request_proof],
-		"%s: %s" % [STATUS_CHALLENGE_HEADER, challenge],
-	]
-	if legacy_bearer:
-		headers = ["Accept: application/json", "Authorization: Bearer %s" % http_capability]
+	var headers := ["Accept: application/json"]
 	error = client.request(HTTPClient.METHOD_GET, STATUS_PATH, headers)
 	if error != OK:
 		result.error = "request_%d" % error
 		return result
 	var body := PackedByteArray()
 	var response_code := 0
-	var response_headers := {}
 	while true:
 		var status := client.get_status()
 		if status == HTTPClient.STATUS_REQUESTING:
@@ -1960,7 +1884,6 @@ static func _status_exchange(
 		elif status == HTTPClient.STATUS_BODY:
 			if response_code == 0:
 				response_code = client.get_response_code()
-				response_headers = client.get_response_headers_as_dictionary()
 			client.poll()
 			var chunk := client.read_response_body_chunk()
 			if body.size() + chunk.size() > MAX_STATUS_BODY_BYTES:
@@ -1981,15 +1904,9 @@ static func _status_exchange(
 		OS.delay_msec(10)
 	if response_code == 0:
 		response_code = client.get_response_code()
-		response_headers = client.get_response_headers_as_dictionary()
 	result.status_code = response_code
 	if response_code != 200:
 		result.error = "http_%d" % response_code
-		if not legacy_bearer and is_pre_proof_refusal(response_code, response_headers, body):
-			result["pre_proof_server"] = true
-		return result
-	if not legacy_bearer and not status_response_proves(http_capability, challenge, body, response_headers):
-		result.error = "unproven_listener"
 		return result
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if not (parsed is Dictionary):
@@ -1997,75 +1914,6 @@ static func _status_exchange(
 		return result
 	result.merge(project_status_payload(parsed), true)
 	return result
-
-
-## HMAC-SHA256 over `message`, keyed by the HTTP capability; "" when the
-## digest cannot be computed, which callers treat as no proof.
-static func _status_hmac(capability: String, message: PackedByteArray) -> String:
-	if capability.is_empty():
-		return ""
-	var context := HMACContext.new()
-	if context.start(HashingContext.HASH_SHA256, capability.to_ascii_buffer()) != OK:
-		return ""
-	if context.update(message) != OK:
-		return ""
-	return context.finish().hex_encode()
-
-
-static func status_request_proof(capability: String, challenge: String) -> String:
-	return _status_hmac(capability, (STATUS_REQUEST_DOMAIN + challenge).to_ascii_buffer())
-
-
-static func status_response_proof(capability: String, challenge: String, body: PackedByteArray) -> String:
-	var hashing := HashingContext.new()
-	if hashing.start(HashingContext.HASH_SHA256) != OK:
-		return ""
-	if not body.is_empty() and hashing.update(body) != OK:
-		return ""
-	var message := "%s%s\n%s" % [STATUS_RESPONSE_DOMAIN, challenge, hashing.finish().hex_encode()]
-	return _status_hmac(capability, message.to_ascii_buffer())
-
-
-## Whether the reply's proof header binds exactly this body to our challenge
-## and the record's capability. Compared without an early exit.
-static func status_response_proves(
-	capability: String, challenge: String, body: PackedByteArray, headers: Dictionary
-) -> bool:
-	var supplied := _header_value(headers, STATUS_PROOF_HEADER)
-	var expected := status_response_proof(capability, challenge, body)
-	if expected.is_empty() or supplied.length() != expected.length():
-		return false
-	var difference := 0
-	for index in range(expected.length()):
-		difference |= supplied.unicode_at(index) ^ expected.unicode_at(index)
-	return difference == 0
-
-
-## Untrusted, wording only: a 401 with the server's own refusal code and no
-## proof-support header looks like a godot-ai server from before the status
-## proof. The reading is untrusted: it only makes `_probe_with_capability`
-## ask the operating system who holds the port, and selects the block's
-## explanation when that listener is not the current user's own process.
-static func is_pre_proof_refusal(code: int, headers: Dictionary, body: PackedByteArray) -> bool:
-	if code != 401 or not _header_value(headers, STATUS_PROOF_SUPPORT_HEADER).is_empty():
-		return false
-	## The body is whatever an unknown listener sent, often empty. A JSON
-	## instance parses it without logging an editor error per probe.
-	var json := JSON.new()
-	if body.is_empty() or json.parse(body.get_string_from_utf8()) != OK:
-		return false
-	var parsed: Variant = json.data
-	if not (parsed is Dictionary):
-		return false
-	var refusal: Variant = parsed.get("error")
-	return refusal is Dictionary and str(refusal.get("code", "")) == "TRANSPORT_AUTH_REQUIRED"
-
-
-static func _header_value(headers: Dictionary, name: String) -> String:
-	for key in headers:
-		if str(key).to_lower() == name:
-			return str(headers[key]).strip_edges()
-	return ""
 
 
 static func project_status_payload(parsed: Dictionary) -> Dictionary:
@@ -2094,7 +1942,9 @@ static func project_status_payload(parsed: Dictionary) -> Dictionary:
 	return projected
 
 
-static func _authenticated_status_matches_record(live: Dictionary, capability: Dictionary) -> bool:
+## Metadata identity match only: the status must name godot-ai and report the
+## instance id stored in the port's connection record.
+static func _status_matches_record(live: Dictionary, capability: Dictionary) -> bool:
 	return (
 		bool(live.get("reachable", false))
 		and str(live.get("name", "")) == "godot-ai"
@@ -2103,11 +1953,16 @@ static func _authenticated_status_matches_record(live: Dictionary, capability: D
 	)
 
 
+## Backward-compatible alias for the status-match helper.
+static func _authenticated_status_matches_record(live: Dictionary, capability: Dictionary) -> bool:
+	return _status_matches_record(live, capability)
+
+
 static func _replacement_target_matches(
 	target: Dictionary, live: Dictionary, capability: Dictionary
 ) -> bool:
 	return (
-		_authenticated_status_matches_record(live, capability)
+		_status_matches_record(live, capability)
 		and str(live.get("instance_id", "")) == str(target.get("instance_id", ""))
 		and str(live.get("version", "")) == str(target.get("version", ""))
 	)
@@ -2158,30 +2013,13 @@ static func _blocked_probe_result(
 	}
 
 
-static func generate_capability_pair() -> Dictionary:
-	var http := _random_hex(32)
-	var websocket := _random_hex(32)
-	while websocket == http:
-		websocket = _random_hex(32)
-	return {"http": http, "websocket": websocket}
-
-
-static func spawn_capability_process(
+static func spawn_server_process(
 	command: String, args: Array[String], extra_environment: Dictionary = {}
 ) -> Dictionary:
-	var pair := generate_capability_pair()
 	var environment := extra_environment.duplicate(true)
-	environment["GODOT_AI_HTTP_CAPABILITY"] = pair.http
-	environment["GODOT_AI_WS_TOKEN"] = pair.websocket
 	return {
 		"pid": _create_process_with_environment(command, args, environment),
-		"http": pair.http,
-		"websocket": pair.websocket,
 	}
-
-
-static func _random_hex(byte_count: int) -> String:
-	return Crypto.new().generate_random_bytes(byte_count).hex_encode()
 
 
 static func _create_process_with_environment(command: String, args: Array[String], environment: Dictionary) -> int:
@@ -2221,9 +2059,6 @@ static func _server_flags(plan: Dictionary) -> Array[String]:
 	var excluded := str(plan.get("excluded_domains", ""))
 	if not excluded.is_empty():
 		flags.append_array(["--exclude-domains", excluded])
-	var allow_hosts := str(plan.get("allow_hosts", ""))
-	if not allow_hosts.is_empty():
-		flags.append_array(["--allow-host", allow_hosts])
 	return flags
 
 
@@ -2379,8 +2214,8 @@ static func _is_launcher_noise(line: String) -> bool:
 	return false
 ## Untrusted, bounded, tokenless read of `/godot-ai/status`, used ONLY to
 ## word the BLOCKED message when a pre-v4 godot-ai server holds the port. A
-## v3 server never wrote a v4 capability record, so the authenticated probe
-## cannot even name it, and the dock could only say "another process". This
+## v3 server never wrote a v4 connection record, so the status probe cannot
+## match its instance, and the dock could only say "another process". This
 ## peek is not a fallback: its result never enters the probe outcome, never
 ## becomes a transport, and never contributes to replacement or kill
 ## authority; `_blocked_probe_result` keeps `replaceable` false. It answers

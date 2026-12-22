@@ -24,7 +24,7 @@ static func build(
 	project_roots: PackedStringArray = PackedStringArray(),
 ) -> String:
 	if client.command_shape == McpClient.CommandShape.NONE:
-		return "%s has no authenticated v4 configuration path; do not persist the backend URL." % client.display_name
+		return "%s has no v4 configuration path; do not persist the backend URL." % client.display_name
 	match client.config_type:
 		"cli":
 			return _build_cli(client, server_name, server_url, resolved_path, launch, project_roots)

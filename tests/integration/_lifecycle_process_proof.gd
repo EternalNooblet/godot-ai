@@ -115,7 +115,11 @@ func run() -> void:
 			require(not JSON.stringify(diagnostic).contains("--transport"), label + " does not retain command lines")
 		if int(case.request) > 0:
 			var route: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(work.path_join("route-receipt.json")))
-			require(str(route.get("case", "")) == label and int(route.get("authenticated_requests", 0)) >= int(case.request), label + " real authenticated route performed scheduled mutation")
+			var status_requests := int(route.get(
+				"authenticated_requests",
+				route.get("status_requests", route.get("requests", 0))
+			))
+			require(str(route.get("case", "")) == label and status_requests >= int(case.request), label + " real status probe performed scheduled mutation")
 			require(Resolver.read_pid_file(work.path_join("worker.pid")) == int(case.replacement), label + " actual PID file contains scheduled replacement")
 		if case.expected == "ok":
 			require(bool(result.get("ok", false)), label + " explicitly succeeds")

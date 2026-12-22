@@ -1,4 +1,4 @@
-"""Helpers for a real, isolated Godot editor connected to an authenticated MCP backend."""
+"""Helpers for a real, isolated Godot editor connected to an open MCP backend."""
 
 from __future__ import annotations
 
@@ -61,7 +61,6 @@ async def _backend():
                     await asyncio.sleep(0.05)
             transport = StreamableHttpTransport(
                 f"http://127.0.0.1:{http_port}/mcp",
-                headers={"Authorization": f"Bearer {capabilities.http}"},
                 httpx_client_factory=_loopback_client,
             )
             async with Client(transport, timeout=330) as client:

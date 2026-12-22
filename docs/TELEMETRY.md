@@ -131,7 +131,7 @@ passes the preference to any server it launches.
 
 ### Reaching a server the plugin did not spawn
 
-The editor reasserts opt-out on every authenticated WebSocket connection.
+The editor reasserts opt-out on every WebSocket connection.
 It applies to all editors sharing that server until the process exits.
 Re-enabling telemetry takes effect on a new server. Check `telemetry_enabled`
 on `/godot-ai/status` when supported.

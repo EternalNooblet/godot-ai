@@ -386,7 +386,6 @@ def _authenticated_tool_probe(
             )
         transport = StreamableHttpTransport(
             f"http://127.0.0.1:{http_port}/mcp",
-            headers={"Authorization": f"Bearer {record.http}"},
         )
         async with Client(transport, timeout=10, init_timeout=10) as client:
             deadline = asyncio.get_running_loop().time() + 90

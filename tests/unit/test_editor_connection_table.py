@@ -12,7 +12,7 @@ from godot_ai.sessions.registry import (
     Session,
     SessionRegistry,
 )
-from godot_ai.transport.websocket import GodotWebSocketServer, websocket_client_proof
+from godot_ai.transport.websocket import GodotWebSocketServer
 
 _CAPABILITY = "01" * 32
 
@@ -47,6 +47,11 @@ def test_one_map_owns_session_peer_and_pending_membership() -> None:
     assert "_sessions" not in vars(table)
     assert "_connections" not in vars(server)
     assert "_pending" not in vars(server)
+
+
+def test_websocket_server_defaults_to_all_interfaces() -> None:
+    server = GodotWebSocketServer(SessionRegistry())
+    assert server._bind_kwargs() == {"host": "0.0.0.0", "port": 9500}
 
 
 def test_session_snapshots_are_frozen_and_do_not_alias_nested_maps() -> None:
@@ -212,33 +217,21 @@ class _AuthenticatedPeer:
                 }
             )
         assert self.challenge is not None
-        response = {
-            "type": "auth_response",
-            "protocol_version": 2,
-            "client_nonce": self.client_nonce,
-            "server_nonce": self.challenge["server_nonce"],
-            "session_id": self.session_id,
-            "godot_version": "4.7",
-            "project_path": f"/tmp/{self.session_id}",
-            "plugin_version": "4.0.0",
-            "readiness": "ready",
-            "editor_pid": 1,
-            "server_launch_mode": "test",
-        }
-        response["client_proof"] = websocket_client_proof(
-            _CAPABILITY,
-            client_nonce=response["client_nonce"],
-            server_nonce=response["server_nonce"],
-            session_id=response["session_id"],
-            godot_version=response["godot_version"],
-            project_path=response["project_path"],
-            plugin_version=response["plugin_version"],
-            readiness=response["readiness"],
-            editor_pid=response["editor_pid"],
-            server_launch_mode=response["server_launch_mode"],
-            server_version=self.challenge["server_version"],
+        return json.dumps(
+            {
+                "type": "auth_response",
+                "protocol_version": 2,
+                "client_nonce": self.client_nonce,
+                "server_nonce": self.challenge["server_nonce"],
+                "session_id": self.session_id,
+                "godot_version": "4.7",
+                "project_path": f"/tmp/{self.session_id}",
+                "plugin_version": "4.0.0",
+                "readiness": "ready",
+                "editor_pid": 1,
+                "server_launch_mode": "test",
+            }
         )
-        return json.dumps(response)
 
     async def send(self, payload: str) -> None:
         message = json.loads(payload)

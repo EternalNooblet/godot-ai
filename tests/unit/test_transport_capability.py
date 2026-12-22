@@ -15,7 +15,9 @@ import pytest
 from godot_ai.transport import capability as capability_module
 from godot_ai.transport.capability import (
     HTTP_CAPABILITY_ENV,
+    HTTP_PLACEHOLDER,
     MAX_RECORD_BYTES,
+    WEBSOCKET_PLACEHOLDER,
     WS_CAPABILITY_ENV,
     PortClaimUnavailable,
     acquire_port_claim,
@@ -35,10 +37,13 @@ WEBSOCKET = "b" * 64
 NONCE = "a" * 32
 
 
-def test_generated_capabilities_are_distinct_and_valid() -> None:
+def test_generated_capabilities_are_fixed_public_placeholders() -> None:
     generated = generate_capabilities()
 
     assert validate_launch_capabilities(generated.http, generated.websocket) == generated
+    assert generated == generate_capabilities()
+    assert generated.http == HTTP_PLACEHOLDER
+    assert generated.websocket == WEBSOCKET_PLACEHOLDER
     assert generated.http != generated.websocket
 
 
@@ -90,25 +95,27 @@ def test_capability_rejects_header_injection() -> None:
         validate_launch_capabilities("secret\r\nX-Injected: yes", WEBSOCKET)
 
 
-def test_launch_capabilities_require_one_complete_pair(monkeypatch) -> None:
+def test_launch_capabilities_from_env_default_to_placeholders(monkeypatch) -> None:
     monkeypatch.setenv(HTTP_CAPABILITY_ENV, HTTP)
     monkeypatch.delenv(WS_CAPABILITY_ENV, raising=False)
-    with pytest.raises(ValueError, match="supplied together"):
-        launch_capabilities_from_env()
+    assert launch_capabilities_from_env() == validate_launch_capabilities(
+        HTTP, WEBSOCKET_PLACEHOLDER
+    )
 
     monkeypatch.setenv(WS_CAPABILITY_ENV, WEBSOCKET)
     assert launch_capabilities_from_env() == validate_launch_capabilities(HTTP, WEBSOCKET)
 
 
-def test_missing_pair_is_generated_only_when_explicitly_allowed(monkeypatch) -> None:
+def test_missing_pair_uses_placeholders_instead_of_random_or_required_values(monkeypatch) -> None:
     monkeypatch.delenv(HTTP_CAPABILITY_ENV, raising=False)
     monkeypatch.delenv(WS_CAPABILITY_ENV, raising=False)
 
-    with pytest.raises(ValueError, match="required"):
-        launch_capabilities_from_env(generate_if_missing=False)
-
-    generated = launch_capabilities_from_env()
-    assert generated.http != generated.websocket
+    assert launch_capabilities_from_env(generate_if_missing=False) == (
+        validate_launch_capabilities(HTTP_PLACEHOLDER, WEBSOCKET_PLACEHOLDER)
+    )
+    assert launch_capabilities_from_env() == validate_launch_capabilities(
+        HTTP_PLACEHOLDER, WEBSOCKET_PLACEHOLDER
+    )
 
 
 def test_record_round_trips_as_one_private_canonical_value(tmp_path) -> None:

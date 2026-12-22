@@ -74,7 +74,6 @@ import time  # noqa: E402
 from collections import Counter, defaultdict  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
-from _transport_auth import authorization_header  # noqa: E402
 from fastmcp import Client  # noqa: E402
 from fastmcp.client.transports import StreamableHttpTransport  # noqa: E402
 from mcp.shared._httpx_utils import create_mcp_http_client  # noqa: E402
@@ -121,41 +120,15 @@ DEFAULT_PROFILE_CONFIG = PROJECT_ROOT / "docs" / "verification" / "storm-profile
 
 
 def _mcp_client(url: str) -> Client:
-    """Build one authenticated client from the current private record."""
-
-    authorization = authorization_header(url)
-
-    async def reject_rotated_initialization(response):
-        if response.status_code != 401 or str(response.request.url) != url:
-            return
-        request = response.request
-        if request.method != "POST" or request.headers.get("Authorization") != authorization:
-            return
-        try:
-            message = json.loads(request.content)
-        except (ValueError, UnicodeDecodeError):
-            return
-        if not isinstance(message, dict) or message.get("method") not in {
-            "server/discover", "initialize",
-        }:
-            return
-        # Managed reload replaces the private record. Only an observed rotation
-        # may turn an initialization 401 into the existing bounded reconnect path.
-        if authorization_header(url) != authorization:
-            raise ConnectionError("MCP initialization capability rotated during reload")
+    """Build one unauthenticated client for the open HTTP endpoint."""
 
     def http_client_factory(*, follow_redirects=False, **kwargs):
         # The SDK handles same-origin redirects; do not enable the legacy
         # FastMCP factory flag, which would follow redirects in httpx itself.
-        client = create_mcp_http_client(**kwargs)
-        client.event_hooks["response"].append(reject_rotated_initialization)
-        return client
+        del follow_redirects
+        return create_mcp_http_client(**kwargs)
 
-    transport = StreamableHttpTransport(
-        url,
-        headers={"Authorization": authorization},
-        httpx_client_factory=http_client_factory,
-    )
+    transport = StreamableHttpTransport(url, httpx_client_factory=http_client_factory)
     return Client(transport, timeout=CALL_TIMEOUT, init_timeout=CALL_TIMEOUT)
 
 
@@ -1528,9 +1501,9 @@ async def _do_locked_reload(w: Worker) -> None:
             TARGET_RELOAD_EPOCHS[target_id] += 1
             RELOAD_WINDOWS[target_id] = True
             t_reload = time.monotonic()
-            # Restarting an owned server rotates the HTTP capability as well as the
-            # session ID. Retire idle clients while the old server can still
-            # accept their disconnects. Never touch a different target.
+            # A reload replaces the session ID and may briefly restart a managed
+            # server, so retire idle clients before reconnecting. Never touch a
+            # different target.
             peers = LIVE_WORKERS[target_id] - {w} if blocks_workers else set()
             if peers:
                 await asyncio.gather(*(_hard_close(peer.client) for peer in peers))

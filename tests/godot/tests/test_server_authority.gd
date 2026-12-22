@@ -8,7 +8,7 @@ func suite_name() -> String:
 	return "server_authority"
 
 
-func test_transport_authority_keeps_secrets_out_of_public_snapshot() -> void:
+func test_transport_authority_public_snapshot_contain_endpoint_metadata_only() -> void:
 	var value := Authority.TransportAuthority.new(
 		8000,
 		9500,
@@ -23,12 +23,17 @@ func test_transport_authority_keeps_secrets_out_of_public_snapshot() -> void:
 	assert_false(snapshot.has("ws_capability"))
 
 
-func test_transport_authority_requires_distinct_scoped_capabilities() -> void:
+func test_transport_authority_validates_ports_and_optional_instance_only() -> void:
 	var shared := "a".repeat(64)
 	var value := Authority.TransportAuthority.new(
 		8000, 9500, "b".repeat(32), shared, shared
 	)
-	assert_false(value.is_valid())
+	assert_true(value.is_valid(), "capability values are metadata, not authentication")
+	var remote := Authority.TransportAuthority.new(8000, 9500, "", "", "")
+	assert_true(remote.is_valid(), "remote endpoint has no known instance or capability record")
+	assert_false(Authority.TransportAuthority.new(0, 9500, "", "", "").is_valid())
+	assert_false(Authority.TransportAuthority.new(8000, 70000, "", "", "").is_valid())
+	assert_false(Authority.TransportAuthority.new(8000, 9500, "not-hex", "", "").is_valid())
 
 
 func test_owned_process_grant_binds_pid_and_fingerprint() -> void:

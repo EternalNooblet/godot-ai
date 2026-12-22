@@ -27,14 +27,12 @@ const MAX_HANDSHAKE_FRAME_BYTES := 8 * 1024
 const CLOSE_CODE_DUPLICATE_SESSION := 4001
 const CLOSE_CODE_PROTOCOL_MISMATCH := 4002
 const CLOSE_CODE_AUTH_FAILED := 4003
-const _SERVER_PROOF_DOMAIN := "godot-ai-ws-v2/server-proof"
-const _CLIENT_PROOF_DOMAIN := "godot-ai-ws-v2/client-proof"
 const ClientConfigurator := preload("res://addons/godot_ai/client_configurator.gd")
 const ErrorCodes := preload("res://addons/godot_ai/utils/error_codes.gd")
 
-## Emitted whenever the authenticated v4 editor channel becomes usable/unusable.
+## Emitted whenever the v4 editor channel becomes usable/unusable.
 ## Subscribers (e.g. the plugin-side telemetry helper) use this to drain
-## events that were enqueued before authentication completed.
+## events that were enqueued before the handshake completed.
 signal connection_state_changed(is_open: bool)
 
 var _peer := WebSocketPeer.new()
@@ -44,10 +42,11 @@ var _peer := WebSocketPeer.new()
 ## attempt recomputes the URL from the latest value, so reconnects keep
 ## dialing the port the Python server was asked to bind.
 var ws_port := ClientConfigurator.DEFAULT_WS_PORT
-## Per-launch editor capability. Root supplies the copied value only after
-## lifecycle proof has read the child-published private capability record.
-## It never crosses the wire or enters EditorSettings; empty/malformed values
-## fail closed and require a fresh lifecycle episode.
+## Optional remote server host. Empty or loopback dials 127.0.0.1 (the local
+## auto-spawn flow); any other host dials that server directly instead.
+var server_host := ""
+## Legacy field kept for API compatibility; the v4 handshake no longer uses
+## a token and values are ignored.
 var auth_token := ""
 var _url := ""
 var _connected := false
@@ -72,7 +71,7 @@ var _server_verified := false
 var _auth_response_sent := false
 var _handshake_complete := false
 ## Godot-AI Python package version reported by the server in its `handshake_ack`
-## reply. Empty until the authenticated v4 handshake completes.
+## reply. Empty until the v4 handshake completes.
 var server_version := ""
 
 var dispatcher
@@ -140,7 +139,7 @@ func _process(delta: float) -> void:
 			if not _connected:
 				_connected = true
 				if log_buffer:
-					log_buffer.log("connected to server; authenticating")
+					log_buffer.log("connected to server; starting handshake")
 				_send_auth_hello()
 
 			_drain_inbound_packets(_peer)
@@ -274,7 +273,8 @@ func disconnect_from_server(reason := "Plugin unloading") -> void:
 	## Drop the peer reference immediately instead of depending on a future
 	## `_process()` poll to finish a closing handshake. Authority revocation
 	## disables processing, so retaining a CLOSING peer here would keep the
-	## underlying channel alive beyond the revocation boundary.
+	## underlying channel alive beyond the revocation boundary. The channel's
+	## commands must not stay dispatchable either.
 	_peer = WebSocketPeer.new()
 	_observed_peer_state = WebSocketPeer.STATE_CLOSED
 	_peer_state_entered_msec = Time.get_ticks_msec()
@@ -299,12 +299,11 @@ func revoke_transport(reason: String) -> void:
 	disconnect_from_server("Transport authority revoked")
 
 
-## Apply one proven lifecycle grant and dial immediately. Keeping the copied
-## authority transition here makes revoke/authorize symmetric and avoids
-## depending on a later CLOSED-peer frame after a plugin reload.
-func authorize_transport(p_ws_port: int, p_auth_token: String) -> void:
+## Apply one lifecycle grant and dial immediately. The token parameter is
+## retained for API compatibility only and is ignored.
+func authorize_transport(p_ws_port: int, _p_auth_token: String) -> void:
 	ws_port = p_ws_port
-	auth_token = p_auth_token
+	auth_token = ""
 	connect_blocked = false
 	connect_block_reason = ""
 	server_version = ""
@@ -353,12 +352,25 @@ func teardown() -> void:
 
 
 func _connect_to_server() -> void:
-	_url = "ws://127.0.0.1:%d" % ws_port
+	_url = websocket_url(server_host, ws_port)
 	var err := _peer.connect_to_url(_url)
 	if err != OK:
 		log_buffer.log("failed to initiate connection (error %d)" % err)
 	_observed_peer_state = _peer.get_ready_state()
 	_peer_state_entered_msec = Time.get_ticks_msec()
+
+
+## Dial URL for the configured host. Empty/loopback hosts keep the historical
+## 127.0.0.1 URL; IPv6 literals are bracketed.
+static func websocket_url(host: String, port: int) -> String:
+	var normalized := host.strip_edges()
+	if normalized.is_empty():
+		normalized = "127.0.0.1"
+	if normalized.begins_with("[") and normalized.ends_with("]"):
+		return "ws://%s:%d" % [normalized, port]
+	if normalized.contains(":"):
+		return "ws://[%s]:%d" % [normalized, port]
+	return "ws://%s:%d" % [normalized, port]
 
 
 func _attempt_reconnect() -> void:
@@ -383,8 +395,8 @@ func _attempt_reconnect() -> void:
 
 
 ## WSLPeer fixes its receive limit during the WebSocket handshake; changing
-## this property after the server proof cannot raise that limit (#1056).
-## The peer buffers use the command budget even before authentication.
+## this property after the challenge cannot raise that limit (#1056).
+## The peer buffers use the command budget even before handshaking.
 ## `_handle_message` separately enforces the smaller handshake message limit.
 static func _configure_peer_buffers(peer: WebSocketPeer) -> void:
 	## Outbound: screenshots are several MB of base64 (default is 64 KiB).
@@ -496,12 +508,12 @@ func _handshake_close_diagnostic(code: int, authenticated := false) -> Dictionar
 	if code == CLOSE_CODE_AUTH_FAILED:
 		return {
 			"reason_code": "ws_auth_failed",
-			"reason": "The v4 editor capability was rejected; restart the managed server from this Godot editor.",
+			"reason": "The v4 editor handshake was rejected; update/restart both editor and server.",
 		}
 	if not authenticated:
 		return {
 			"reason_code": "ws_handshake_failed",
-			"reason": "The v4 handshake closed before authentication; update/restart both editor and server.",
+			"reason": "The v4 handshake closed before completing; update/restart both editor and server.",
 		}
 	return {}
 
@@ -580,7 +592,7 @@ func get_transport_status() -> Dictionary:
 		if not connect_block_reason.is_empty():
 			snapshot["reason"] = connect_block_reason
 	elif _connected and not _handshake_complete:
-		snapshot["phase"] = "authenticating"
+		snapshot["phase"] = "handshaking"
 		snapshot.erase("retry_in_sec")
 	elif not _transient_diagnostic.is_empty():
 		for key in _transient_diagnostic:
@@ -598,12 +610,6 @@ func _log_blocked_notice_once() -> void:
 
 func _send_auth_hello() -> void:
 	_handshake_started_msec = maxi(1, Time.get_ticks_msec())
-	if not _is_lower_hex_64(auth_token):
-		_fail_handshake(
-			CLOSE_CODE_AUTH_FAILED,
-			"missing v4 editor capability; restart the managed server from Godot",
-		)
-		return
 	var nonce_bytes := Crypto.new().generate_random_bytes(32)
 	if nonce_bytes.size() != 32:
 		_fail_handshake(CLOSE_CODE_AUTH_FAILED, "could not generate v4 client nonce")
@@ -634,36 +640,30 @@ func _handle_auth_challenge(parsed: Dictionary) -> void:
 		"client_nonce",
 		"server_nonce",
 		"server_version",
-		"server_proof",
 	]
+	var legacy_keys := expected_keys.duplicate()
+	legacy_keys.append("server_proof")
 	if (
-		not _has_exact_keys(parsed, expected_keys)
+		not (
+			_has_exact_keys(parsed, expected_keys)
+			or _has_exact_keys(parsed, legacy_keys)
+		)
 		or parsed.get("type") != "auth_challenge"
 		or parsed.get("client_nonce") != _client_nonce
 		or not _is_lower_hex_64(parsed.get("server_nonce"))
-		or not _is_lower_hex_64(parsed.get("server_proof"))
 		or not _is_bounded_text(parsed.get("server_version"), 64)
 	):
 		_fail_handshake(CLOSE_CODE_AUTH_FAILED, "invalid v4 server challenge")
 		return
-	var expected_proof := _server_proof(
-		auth_token,
-		_client_nonce,
-		str(parsed["server_nonce"]),
-		str(parsed["server_version"]),
-	)
-	if not _constant_time_equal(str(parsed["server_proof"]), expected_proof):
-		_fail_handshake(CLOSE_CODE_AUTH_FAILED, "v4 server proof failed")
-		return
 
-	## Only this proven transition unlocks project/session metadata.
+	## Only this accepted transition unlocks project/session metadata.
 	_server_nonce = str(parsed["server_nonce"])
 	_challenged_server_version = str(parsed["server_version"])
 	_server_verified = true
 	_last_readiness = get_readiness()
 	var response := _build_auth_response()
 	if response.is_empty() or not _send_json(response, true):
-		_fail_handshake(CLOSE_CODE_AUTH_FAILED, "could not send v4 editor proof")
+		_fail_handshake(CLOSE_CODE_AUTH_FAILED, "could not send v4 editor handshake response")
 		return
 	_auth_response_sent = true
 
@@ -684,27 +684,11 @@ func _build_auth_response() -> Dictionary:
 		or editor_pid < 0
 	):
 		return {}
-	var client_proof := _client_proof(
-		auth_token,
-		_client_nonce,
-		_server_nonce,
-		_challenged_server_version,
-		_session_id,
-		godot_version,
-		project_path,
-		plugin_version,
-		_last_readiness,
-		editor_pid,
-		launch_mode,
-	)
-	if not _is_lower_hex_64(client_proof):
-		return {}
 	return {
 		"type": "auth_response",
 		"protocol_version": WS_PROTOCOL_VERSION,
 		"client_nonce": _client_nonce,
 		"server_nonce": _server_nonce,
-		"client_proof": client_proof,
 		"session_id": _session_id,
 		"godot_version": godot_version,
 		"project_path": project_path,
@@ -786,12 +770,12 @@ func _handle_handshake_ack(parsed: Dictionary) -> void:
 	_handshake_complete = true
 	_reconnect_attempt = 0
 	## Re-emit non-default scene/play state only after the server has published
-	## this authenticated peer and normal frames are legal.
+	## this peer and normal frames are legal.
 	_last_scene_path = ""
 	_last_play_state = false
 	_transient_diagnostic.clear()
 	if log_buffer:
-		log_buffer.log("authenticated with server")
+		log_buffer.log("connected to server")
 	connection_state_changed.emit(true)
 
 
@@ -823,81 +807,6 @@ static func _is_lower_hex_64(value: Variant) -> bool:
 		):
 			return false
 	return true
-
-
-static func _proof_message(domain: String, values: Array) -> PackedByteArray:
-	var message := domain.to_utf8_buffer()
-	for value in values:
-		var encoded := str(value).to_utf8_buffer()
-		message.append_array(("\n%d:" % encoded.size()).to_utf8_buffer())
-		message.append_array(encoded)
-	return message
-
-
-static func _hmac_proof(capability: String, domain: String, values: Array) -> String:
-	if not _is_lower_hex_64(capability):
-		return ""
-	var context := HMACContext.new()
-	if context.start(HashingContext.HASH_SHA256, capability.to_utf8_buffer()) != OK:
-		return ""
-	if context.update(_proof_message(domain, values)) != OK:
-		return ""
-	return context.finish().hex_encode()
-
-
-static func _server_proof(
-	capability: String,
-	client_nonce: String,
-	server_nonce: String,
-	server_version_value: String,
-) -> String:
-	return _hmac_proof(
-		capability,
-		_SERVER_PROOF_DOMAIN,
-		[WS_PROTOCOL_VERSION, client_nonce, server_nonce, server_version_value],
-	)
-
-
-static func _client_proof(
-	capability: String,
-	client_nonce: String,
-	server_nonce: String,
-	server_version_value: String,
-	session_id: String,
-	godot_version: String,
-	project_path: String,
-	plugin_version: String,
-	readiness: String,
-	editor_pid: int,
-	server_launch_mode: String,
-) -> String:
-	return _hmac_proof(
-		capability,
-		_CLIENT_PROOF_DOMAIN,
-		[
-			WS_PROTOCOL_VERSION,
-			client_nonce,
-			server_nonce,
-			server_version_value,
-			session_id,
-			godot_version,
-			project_path,
-			plugin_version,
-			readiness,
-			editor_pid,
-			server_launch_mode,
-		],
-	)
-
-
-static func _constant_time_equal(left: String, right: String) -> bool:
-	var difference := left.length() ^ right.length()
-	var length := maxi(left.length(), right.length())
-	for index in length:
-		var left_code := left.unicode_at(index) if index < left.length() else 0
-		var right_code := right.unicode_at(index) if index < right.length() else 0
-		difference |= left_code ^ right_code
-	return difference == 0
 
 
 ## Never enqueue a malformed command frame: the dispatcher's typed casts
@@ -1454,8 +1363,8 @@ static func _should_regenerate_session_id(
 	server_verified: bool,
 	handshake_complete: bool,
 ) -> bool:
-	## A duplicate rejection arrives after the server proved possession of the
-	## capability but before its final ACK. Ignore unauthenticated close codes so
+	## A duplicate rejection arrives after the server accepted the challenge
+	## but before its final ACK. Ignore pre-challenge close codes so
 	## an unrelated listener cannot churn the editor identity.
 	return (
 		close_code == CLOSE_CODE_DUPLICATE_SESSION

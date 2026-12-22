@@ -226,11 +226,20 @@ class TestV4HandshakeModels:
     def test_authenticated_metadata_has_no_legacy_defaults(self):
         parsed = AuthenticatedHandshake.model_validate(self.response())
         assert parsed.session_id == "my-game@a3f2"
-        for required in ("readiness", "editor_pid", "server_launch_mode", "client_proof"):
+        for required in ("readiness", "editor_pid", "server_launch_mode"):
             value = self.response()
             value.pop(required)
             with pytest.raises(ValidationError):
                 AuthenticatedHandshake.model_validate(value)
+
+    def test_client_proof_is_optional_and_ignored(self):
+        without_proof = self.response()
+        without_proof.pop("client_proof")
+        assert AuthenticatedHandshake.model_validate(without_proof).client_proof is None
+        assert AuthenticatedHandshake.model_validate(self.response()).client_proof == self.PROOF
+        for arbitrary in ("", "not-a-proof", "z" * 64):
+            value = self.response(client_proof=arbitrary)
+            assert AuthenticatedHandshake.model_validate(value).client_proof == arbitrary
 
     @pytest.mark.parametrize("protocol_version", [1, 3, "2"])
     def test_mixed_protocol_version_rejected(self, protocol_version):

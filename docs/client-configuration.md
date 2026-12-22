@@ -3,6 +3,10 @@
 Open **Godot AI → Clients & Tools**. Choose your app, click **Configure** and
 open the app. For manual clients such as Zed, follow that row’s instructions.
 If the app was already running, refresh its MCP connections or reopen it.
+Configure writes a local stdio entry that launches `godot-ai attach`; no token
+or server setup is needed. Local clients reach the open MCP endpoint at
+`http://127.0.0.1:<port>/mcp` (default `8642`). Remote clients can use the
+direct open URL or mDNS discovery; see [remote clients](#agents-on-another-machine-or-in-a-container).
 
 | What you see | What to do |
 | --- | --- |
@@ -11,7 +15,7 @@ If the app was already running, refresh its MCP connections or reopen it.
 | Two editors after an update | The updated editor can use temporary ports until closed. If no pair is available, close an unused editor and retry. [How this works](self-update.md). |
 | A different program is using the port | [Change the saved ports](port-conflicts.md#change-the-saved-ports). |
 | A Windows app starts the server but Godot cannot find it | [Check for a packaged client](port-conflicts.md#windows-a-packaged-ai-client-hides-the-record). |
-| Linux sandbox or remote client | [Linux](steam-capability-directory.md) · [Flatpak](#linux-flatpak-editors-and-flatpak-clients) · [SSH and containers](#agents-on-another-machine-or-in-a-container) |
+| Linux sandbox or remote client | [Linux](steam-capability-directory.md) · [Flatpak](#linux-flatpak-editors-and-flatpak-clients) · [Remote, SSH and containers](#agents-on-another-machine-or-in-a-container) |
 
 ## OpenCode
 
@@ -27,7 +31,7 @@ which is on for new installs (`godot_ai/auto_reconfigure_clients`); an install
 that existed before keeps its saved setting. It leaves alone a client whose port
 another program, such as another open editor, is listening on, and one the
 status check could not place; the button on the client's row moves those.
-After the editor connects to an authenticated backend, enabling it repairs changed launch
+After the editor connects to a backend, enabling it repairs changed launch
 settings only for entries this project explicitly configured. A successful
 Configure records the exact launch even when the switch is off. Configure from
 another project explicitly transfers ownership of that entry.
@@ -47,8 +51,8 @@ a three-second subprocess deadline. Unavailable parsers require manual Configure
 Each resolved target and desired launch gets at most one completed attempt per
 editor session. A repair cancelled before any write can retry after reconnecting;
 ambiguous outcomes cannot. At most 128 repair requests are admitted in total,
-including cancellations. Disabling the switch or losing the authenticated
-connection cancels queued repairs and cancels a running repair before its write
+including cancellations. Disabling the switch or losing the connection cancels
+queued repairs and cancels a running repair before its write
 boundary. An already completed file write is not rolled back.
 Successful repair asks you to reload the client's MCP connection. The plugin
 does not restart the client or choose different ports. Post-update migration
@@ -59,7 +63,7 @@ continues separately and does not enroll entries or transfer ownership.
 ### Linux: Flatpak editors and Flatpak clients
 
 **If Godot runs in Flatpak**, both the client’s configuration and the
-[credential directory](steam-capability-directory.md#client-configuration-from-a-restricted-flatpak-sandbox)
+[discovery-record directory](steam-capability-directory.md#client-configuration-from-a-restricted-flatpak-sandbox)
 must be accessible. Follow the dock’s message for the exact path. A grant
 for a missing directory can require `:create`. Restart the sandbox after
 changing permissions. Check every configuration tier when the client reads
@@ -78,23 +82,30 @@ another app's configuration. See [Linux troubleshooting](steam-capability-direct
 
 ### Agents on another machine or in a container
 
-The v4 MCP endpoint requires a bearer capability. The server generates it at
-each start and publishes it only in the private record on the editor machine
-(`~/.config/godot-ai/capabilities/http-<port>.json` on Linux,
-`~/Library/Application Support/godot-ai/capabilities/` on macOS,
-`%LOCALAPPDATA%\godot-ai\capabilities\` on Windows). The `godot-ai attach`
-bridge reads that record and presents the capability; it has no remote mode
-and talks only to loopback. An AI client that does not run on the editor
-machine (a coding agent in Docker, a WSL2 distribution against a Windows
-editor, another computer on the LAN) therefore runs the bridge **on the editor
-machine** and reaches it over SSH. That is the supported path. A bare HTTP URL
-cannot carry a rotating credential and must not be persisted (above), and
-pasting the record's current `http` value into an `Authorization: Bearer`
-header works only until the next server start.
+The MCP server listens on all interfaces without authentication, so an AI
+client on another machine, in Docker, in a WSL2 distribution, or in another
+container can point directly at `http://<host>:8642/mcp` (replace the host and
+use the saved HTTP port if you changed it). No bearer token, capability,
+credential, or host allowlist is required. The server also advertises mDNS
+service `_godot-ai._tcp.local.` on a best-effort basis for remote discovery;
+direct URLs do not depend on mDNS. Any network peer that can reach these ports
+can edit files and run code in the editor with your account’s permissions, so
+use a trusted network or a VPN such as Tailscale, or firewall the ports.
+
+The plugin also has an optional remote-server setting, `godot_ai/server_host`,
+in **Editor → Editor Settings**. Set it to a remote host to have the editor
+connect to a server there instead of spawning a local one; leave it empty for
+the default local spawn. Custom HTTP and WebSocket ports still use the same
+settings as a local server.
+
+For a client that only supports stdio, or when you prefer an SSH-brokered
+connection, the `godot-ai attach` bridge can still run on the editor machine
+and be reached over SSH. It reads the local discovery record; no token is
+needed.
 
 1. **On the editor machine:** install `uv`, enable an SSH server, and set up
    key-based login for the **same user account that runs Godot**, because the
-   bridge reads that user's capability record. On Windows, OpenSSH Server is
+   bridge runs as that user and reads the local discovery record. On Windows, OpenSSH Server is
    an optional feature (`Add-WindowsCapability -Online -Name
    OpenSSH.Server~~~~0.0.1.0`, then `Start-Service sshd` and `Set-Service sshd
    -StartupType Automatic`; the feature adds its own firewall rule). Keys for
@@ -114,7 +125,8 @@ header works only until the next server start.
    dock's ports, for example `/opt/bin/godot-ai attach --port 8642 --ws-port 9500`.
    Add `--disable-telemetry` if opted out and `--exclude-domains` with your
    comma-separated exclusions, if any. For a local sandbox, use this command
-   directly in the client's stdio entry. Only remote clients need the SSH step.
+   directly in the client's stdio entry. A remote client can also use the
+   direct HTTP URL above instead.
 3. On the client machine, put that launch command in the last SSH argument
    as one JSON string. Escape any quotes and backslashes for JSON.
 
@@ -142,23 +154,21 @@ header works only until the next server start.
    in the default NAT mode, the Windows host is the address in
    `/etc/resolv.conf`'s `nameserver` line; in mirrored networking mode it is
    `localhost`. For another machine, use its name on a network you trust, or
-   a VPN such as Tailscale; do not expose the editor port itself.
+   a VPN such as Tailscale; the HTTP and editor WebSocket ports are open by
+   default, so firewall them if the network is not trusted.
 
-The bridge launched this way authenticates itself on every start, so a server
+The bridge launched this way runs on every start, so a server
 restart needs no manual step, and neither does a Godot AI **update** within
 the same major version: a bridge at 4.0.4 or newer keeps serving the updated
 server. A major-version update does, and so does the one-time move off a
 bridge at 4.0.3 or earlier: the dock repins owned entries in config files on
 the editor machine but cannot see a file on another machine, so refresh the
-SSH command's version pin from **Run this manually** then. The Settings tab's
-**Allow remote hosts (CIDR)**
-allowlist is not needed for this recipe; it widens the HTTP bind for peers in
-the named ranges, and those peers still need the bearer.
+SSH command's version pin from **Run this manually** then. No host allowlist
+setting is needed: the old **Allow remote hosts (CIDR)** guard is removed, and
+remote HTTP peers require no bearer.
 
-As of 4.0.2 this recipe is derived from the code rather than exercised by the
-maintainers on Windows with Docker Desktop; reports either way belong on
-[#1009](https://github.com/hi-godot/godot-ai/issues/1009), which also tracks
-whether a first-class remote mode is worth building.
+Reports about remote clients belong on
+[#1009](https://github.com/hi-godot/godot-ai/issues/1009).
 
 ### App-specific setup
 

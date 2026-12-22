@@ -1,4 +1,4 @@
-"""Actual POSIX signals must leave no authenticated backend bootstrap record."""
+"""Actual POSIX signals must leave no backend discovery record."""
 from __future__ import annotations
 
 import http.client
@@ -29,10 +29,10 @@ def _environment(tmp_path):
 
 
 def _status(port, token=None):
+    del token
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
-        connection.request("GET", "/godot-ai/status", headers=(
-            {} if token is None else {"Authorization": "Bearer " + token}))
+        connection.request("GET", "/godot-ai/status")
         response = connection.getresponse()
         body = response.read()
         return response.status, json.loads(body) if response.status == 200 else None
@@ -75,9 +75,9 @@ def test_sigterm_cleans_real_backend_record_and_preserves_signal_exit(tmp_path, 
                     break
             time.sleep(.05)
         else:
-            pytest.fail("authenticated backend never became ready")
+            pytest.fail("open backend never became ready")
         assert status_attempts >= 2
-        assert _status(port)[0] == 401
+        assert _status(port)[0] == 200
         assert record_path(port, directory).exists()
         child.send_signal(signal.SIGTERM)
         assert child.wait(timeout=15) == -signal.SIGTERM

@@ -174,19 +174,9 @@ const _TELEMETRY_ENV_LOCK_TEXT := (
 var _telemetry_pending_enabled: bool = true
 var _telemetry_saved_enabled: bool = true
 
-# Settings tab (secondary window, Tab 3) — Vision Routing section plus the
-# LAN opt-in (#507): "Allow remote hosts (CIDR)" behind a collapsed
-# "Remote access (advanced)" disclosure (auto-expands when a non-empty
-# allowlist is configured). The value feeds `--allow-host` at server spawn
-# (see plugin.gd::_build_server_flags). The LineEdit's live text is the
-# pending state; `_allow_hosts_saved` mirrors the persisted EditorSetting,
-# same pending/saved shape as the Tools tab above.
-var _allow_hosts_section: VBoxContainer
-var _allow_hosts_fold: FoldableContainer
-var _allow_hosts_edit: LineEdit
-var _allow_hosts_hint: Label
-var _allow_hosts_apply_btn: Button
-var _allow_hosts_saved: String = ""
+# Settings tab (secondary window, Tab 3) — Server ports, repair/telemetry
+# preferences and Vision Routing. Remote access is always available and has
+# no allowlist UI.
 
 ## Per-client UI handles, keyed by client id. Each entry holds the row's
 ## status dot, configure/remove buttons, config-file buttons, and manual panel.
@@ -2668,10 +2658,7 @@ func _on_open_clients_window() -> void:
 
 
 func _settings_are_dirty() -> bool:
-	return (
-		_tools_pending_excluded != _tools_saved_excluded
-		or _allow_hosts_is_dirty()
-	)
+	return _tools_pending_excluded != _tools_saved_excluded
 
 
 func _on_clients_window_close_requested() -> void:
@@ -3002,9 +2989,6 @@ func _reset_tools_pending_from_setting() -> void:
 	## Also reset telemetry pending state from the persisted setting.
 	if _telemetry_toggle != null:
 		_load_telemetry_setting()
-	## And the Settings tab's allow-host field (#507) — same window-open /
-	## discard-confirm re-sync contract as the tools checkboxes.
-	_reset_allow_hosts_from_setting()
 
 
 func _on_tools_domain_toggled(pressed: bool, domain_id: String) -> void:
@@ -3065,7 +3049,7 @@ func _on_tools_discard_confirmed() -> void:
 		_clients_window.hide()
 
 
-# --- Settings tab (allow-host LAN opt-in, #507) ---
+# --- Settings tab (ports, repair, telemetry, Vision Routing) ---
 
 func _load_repair_setting() -> void:
 	if _repair_toggle == null:
@@ -3074,21 +3058,17 @@ func _load_repair_setting() -> void:
 
 
 func _build_settings_tab(tabs: TabContainer) -> void:
-	## Tab 3 — settings-style controls that don't fit Clients or Tools: the
-	## Vision Routing section plus the `--allow-host` LAN opt-in behind a
-	## collapsed "Remote access (advanced)" disclosure, so its security
-	## warning renders exactly at the point of configuration. Rendered once
-	## on dock construction, mirroring `_build_tools_tab`;
-	## `_reset_allow_hosts_from_setting()` and `vision_routing.refresh_ui()`
-	## re-sync each time the window opens (via
-	## `_reset_tools_pending_from_setting` / `_on_open_clients_window`).
+	## Tab 3 — settings-style controls that don't fit Clients or Tools: server
+	## ports, repair/telemetry preferences and Vision Routing. Rendered once
+	## on dock construction, mirroring `_build_tools_tab`; `vision_routing` is
+	## re-synced each time the window opens (via `_on_open_clients_window`).
 	var settings_tab := VBoxContainer.new()
 	settings_tab.add_theme_constant_override("separation", 8)
 	settings_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	## The section stack below (Vision Routing + Remote access) can outgrow
-	## the window's minimum height, especially at larger editor scales —
-	## scroll instead of growing the window, same idiom as the Clients and
-	## Tools tabs (#1090).
+	## The section stack below (ports + preferences + Vision Routing) can
+	## outgrow the window's minimum height, especially at larger editor
+	## scales — scroll instead of growing the window, same idiom as the
+	## Clients and Tools tabs (#1090).
 	var settings_scroll := ScrollContainer.new()
 	settings_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	settings_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3155,125 +3135,6 @@ func _build_settings_tab(tabs: TabContainer) -> void:
 	## content and must work for every user.
 	if vision_routing != null:
 		vision_routing.build_section(settings_tab)
-
-	## Remote access (advanced): collapsed by default; auto-expands when a
-	## non-empty CIDR allowlist is already configured so an active
-	## off-loopback bind is never hidden behind a collapsed header. The
-	## disclosure replaces the former developer-mode gate for this block.
-	_allow_hosts_fold = FoldableContainer.new()
-	_allow_hosts_fold.title = "Remote access (advanced)"
-	_allow_hosts_fold.folded = true
-	settings_tab.add_child(_allow_hosts_fold)
-
-	_allow_hosts_section = VBoxContainer.new()
-	_allow_hosts_section.add_theme_constant_override("separation", 6)
-	_allow_hosts_fold.add_child(_allow_hosts_section)
-
-	_allow_hosts_section.add_child(_make_header("Allow remote hosts (CIDR)"))
-
-	var intro := Label.new()
-	intro.text = (
-		"Comma-separated CIDRs or bare IPs (e.g. 192.168.1.0/24, 10.0.0.5). "
-		+ "When non-empty, the server binds off loopback and accepts MCP "
-		+ "connections from these ranges (--allow-host)."
-	)
-	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	Palette.tint(intro, Palette.ROLE_MUTED)
-	intro.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_allow_hosts_section.add_child(intro)
-
-	## Warning banner — the DNS-rebinding guard is widened to every machine
-	## in the named ranges, so make the user name a network they trust
-	## instead of offering a blanket "expose everything" toggle (#507).
-	var warning := Label.new()
-	warning.text = (
-		"Warning: every machine in these ranges can drive this Godot editor, "
-		+ "and the DNS-rebinding guard's Host allowlist is widened to match. "
-		+ "Only name networks you trust. On untrusted or shared networks, "
-		+ "prefer an SSH tunnel or Tailscale instead of exposing the port."
-	)
-	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	Palette.tint(warning, Palette.ROLE_WARNING)
-	warning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_allow_hosts_section.add_child(warning)
-
-	_allow_hosts_edit = LineEdit.new()
-	_allow_hosts_edit.placeholder_text = "e.g. 192.168.1.0/24, 10.0.0.5 — empty = loopback only"
-	_allow_hosts_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_allow_hosts_edit.text_changed.connect(_on_allow_hosts_text_changed)
-	_allow_hosts_section.add_child(_allow_hosts_edit)
-
-	_allow_hosts_hint = Label.new()
-	_allow_hosts_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	Palette.tint(_allow_hosts_hint, Palette.ROLE_ERROR)
-	_allow_hosts_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_allow_hosts_hint.visible = false
-	_allow_hosts_section.add_child(_allow_hosts_hint)
-
-	_allow_hosts_apply_btn = Button.new()
-	_allow_hosts_apply_btn.text = PortPickerPanelScript.APPLY_TEXT
-	_allow_hosts_apply_btn.tooltip_text = (
-		"Save the allowlist to Editor Settings and reload the plugin so the "
-		+ "server respawns with --allow-host. Clear the field and Apply to "
-		+ "return to loopback-only."
-	)
-	_allow_hosts_apply_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_allow_hosts_apply_btn.pressed.connect(_on_allow_hosts_apply)
-	_allow_hosts_section.add_child(_allow_hosts_apply_btn)
-
-	_reset_allow_hosts_from_setting()
-
-
-func _reset_allow_hosts_from_setting() -> void:
-	_allow_hosts_saved = ClientConfigurator.allow_hosts()
-	_refresh_allow_hosts_fold_state()
-	if _allow_hosts_edit == null:
-		return
-	_allow_hosts_edit.text = _allow_hosts_saved
-	_refresh_allow_hosts_ui_state()
-
-
-## Auto-expands the "Remote access (advanced)" disclosure whenever a
-## non-empty allowlist is configured, so an active off-loopback bind is
-## never hidden behind a collapsed header.
-func _refresh_allow_hosts_fold_state() -> void:
-	if _allow_hosts_fold == null:
-		return
-	if ClientConfigurator.allow_hosts().is_empty():
-		_allow_hosts_fold.fold()
-	else:
-		_allow_hosts_fold.expand()
-
-
-func _allow_hosts_is_dirty() -> bool:
-	if _allow_hosts_edit == null:
-		return false
-	return McpAllowHosts.normalize(_allow_hosts_edit.text) != _allow_hosts_saved
-
-
-func _on_allow_hosts_text_changed(_new_text: String) -> void:
-	_refresh_allow_hosts_ui_state()
-
-
-func _refresh_allow_hosts_ui_state() -> void:
-	if _allow_hosts_edit == null or _allow_hosts_apply_btn == null:
-		return
-	var error := McpAllowHosts.configuration_error(_allow_hosts_edit.text)
-	_allow_hosts_hint.text = error
-	_allow_hosts_hint.visible = not error.is_empty()
-	_allow_hosts_apply_btn.disabled = not _allow_hosts_is_dirty() or not error.is_empty()
-
-
-func _on_allow_hosts_apply() -> void:
-	if _allow_hosts_edit == null:
-		return
-	var normalized := McpAllowHosts.normalize(_allow_hosts_edit.text)
-	if not McpAllowHosts.configuration_error(normalized).is_empty():
-		return
-	_allow_hosts_saved = normalized
-	_allow_hosts_edit.text = normalized
-	_refresh_allow_hosts_ui_state()
-	settings_apply_requested.emit({"allow_hosts": normalized}, true)
 
 
 func _refresh_clients_summary() -> void:

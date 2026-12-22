@@ -2,8 +2,9 @@
 class_name McpTransportCapability
 extends RefCounted
 
-## Reads Python's atomic, private capability record as one indivisible value.
-## This is a static boundary, not another state owner.
+## Reads Python's atomic connection record as one indivisible value.
+## This is a static boundary, not another state owner. The record's values are
+## public metadata in v4; they are never used for authentication.
 
 const CAPABILITY_DIR_ENV := "GODOT_AI_CAPABILITY_DIR"
 const RECORD_VERSION := 1
@@ -76,7 +77,7 @@ static func _read_path(path: String) -> Dictionary:
 		if byte > 127:
 			return {}
 	var raw := bytes.get_string_from_ascii()
-	## Godot resolves duplicate JSON keys. Tokens need no escapes, so reject
+	## Godot resolves duplicate JSON keys. Values need no escapes, so reject
 	## escaping and require each literal key exactly once before parsing.
 	if raw.contains("\\"):
 		return {}
@@ -256,15 +257,15 @@ static func is_lower_hex(value: String, length: int) -> bool:
 	return is_hex(value, length) and value == value.to_lower()
 
 
-## Windows only: "" when this account can create and write the capability
-## directory, else a repair message. Python creates the directory with
+## Windows only: "" when this account can create and write the connection
+## record directory, else a repair message. Python creates the directory with
 ## ``mode=0o700`` on POSIX, but on Windows that mode yields a DACL of SYSTEM,
 ## Administrators and OWNER RIGHTS alone; a directory first created by an
 ## elevated process is then owned by Administrators and unusable from the
 ## user's own unelevated editor, server and bridge (#988). Creating it here
 ## first inherits the per-user %LOCALAPPDATA% DACL, and probing it before the
-## spawn turns a silent "proof timed out at capability_record" into a message
-## that names the directory and the fix.
+## spawn turns a silent "timed out waiting for capability_record" into a
+## message that names the directory and the fix.
 static func directory_write_problem(http_port: int) -> String:
 	var record := path_for_http_port(http_port)
 	if record.is_empty():
@@ -291,7 +292,7 @@ static func posix_directory_problem(directory: String) -> String:
 	if problems.is_empty():
 		return ""
 	return (
-		"Godot AI cannot securely store connection credentials. Check these directories: %s. "
+		"Godot AI cannot use its connection record directory. Check these directories: %s. "
 		+ "They must be accessible and not writable by group or other users. "
 		+ "If you own them and shared write access is not intentional, remove group/other write "
 		+ "permission on each named directory (chmod go-w), then retry. "
@@ -358,8 +359,8 @@ static func path_for_http_port(http_port: int) -> String:
 ## Returns that redirected `godot-ai` folder when one holds an entry named
 ## `http-<port>.json`, else "". Diagnostic only: it lists `Packages` once and
 ## then walks one fixed path shape per package. It never opens, reads, or
-## trusts the record (it holds a secret), never follows a link, and never
-## changes where records are written or read. `local_app_data` is injectable
+## trusts the record, never follows a link, and never changes where records are
+## written or read. `local_app_data` is injectable
 ## so tests can build a fake `Packages` tree on any OS; the production caller
 ## passes `%LOCALAPPDATA%` on Windows only.
 static func packaged_client_record_folder(http_port: int, local_app_data: String) -> String:

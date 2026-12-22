@@ -1356,7 +1356,6 @@ static func fetch_status(port: int) -> Dictionary:
 \tif http.get_status() != HTTPClient.STATUS_CONNECTED:
 \t\treturn {}
 \tvar headers := PackedStringArray([
-\t\t"Authorization: Bearer %s" % record["http"],
 \t\t"Accept-Encoding: identity",
 \t])
 \tif http.request(HTTPClient.METHOD_GET, "/godot-ai/status", headers) != OK:

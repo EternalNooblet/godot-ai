@@ -14,10 +14,12 @@ the client entries it owns and starts the matching server. If one client
 stays disconnected, reopen that client.
 
 If an AI client runs on another machine or in a container and reached v3 at
-a bare URL such as `http://<host>:8000/mcp`, set up the SSH-launched bridge described in
-[Agents on another machine or in a container](client-configuration.md#agents-on-another-machine-or-in-a-container)
-before you update. v4 accepts no bare URL, so that client stays disconnected
-until the bridge exists.
+a bare URL such as `http://<host>:8000/mcp`, update that entry to v4's open
+endpoint, normally `http://<host>:8642/mcp` (or the saved HTTP port). v4
+requires no token, bearer, or allowlist; direct remote clients can also
+discover the server through mDNS `_godot-ai._tcp.local.` (best effort). Local
+clients can keep using `godot-ai attach` over stdio. See
+[remote clients and containers](client-configuration.md#agents-on-another-machine-or-in-a-container).
 
 Cherry Studio is not supported in v4; remove its stale v3 entry in Cherry
 Studio itself. Godot AI cannot safely edit that application's internal database.

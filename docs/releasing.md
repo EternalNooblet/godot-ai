@@ -368,7 +368,7 @@ documentation are not their own trust anchor.
 
 The [current updater](self-update.md) and the [final v3 capsule](v4-migration.md)
 verify, stage, swap and verify again in the same editor. Check the editor PID,
-scene, selection, undo history and authenticated bridge after activation. An
+scene, selection, undo history and live bridge after activation. An
 untouched older updater such as 4.0.4 can restart on its first update.
 Interrupted-install recovery may also require a restart.
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 
 import httpx2 as httpx
 import pytest
@@ -13,7 +12,6 @@ from fastmcp.client.transports import StreamableHttpTransport
 
 from godot_ai.server import GodotAIFastMCP
 
-CAPABILITY = "c" * 32
 MODERN = "2026-07-28"
 LEGACY = "2025-11-25"
 
@@ -21,7 +19,6 @@ LEGACY = "2025-11-25"
 @asynccontextmanager
 async def endpoint():
     server = GodotAIFastMCP("protocol-boundary-test")
-    server._transport_capabilities = SimpleNamespace(http=CAPABILITY)
     entered, release = asyncio.Event(), asyncio.Event()
 
     @server.tool
@@ -35,15 +32,12 @@ async def endpoint():
         return {"released": True}
 
     app = server.http_app(json_response=True)
-    bounded = app.app.app
+    bounded = app
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://127.0.0.1",
-            headers={
-                "authorization": f"Bearer {CAPABILITY}",
-                "accept": "application/json, text/event-stream",
-            },
+            headers={"accept": "application/json, text/event-stream"},
         ) as client:
             yield server, bounded, client, entered, release
 
@@ -151,18 +145,18 @@ async def test_rejected_versions_never_dispatch_mutation(versions):
 
 
 @pytest.mark.parametrize("protocol", [MODERN, LEGACY])
-async def test_protocol_guards_auth_host_origin_and_body(protocol):
+async def test_open_transport_ignores_auth_host_and_origin_and_enforces_body(protocol):
     async with endpoint() as fixture:
         _, bounded, client, _, _ = fixture
-        for headers, status in (
-            ({"authorization": "Bearer wrong"}, 401),
-            ({"host": "attacker.example"}, 403),
-            ({"origin": "https://attacker.example"}, 403),
+        for headers in (
+            {"authorization": "Bearer wrong"},
+            {"host": "attacker.example"},
+            {"origin": "https://attacker.example"},
         ):
             response = await rpc(client, "tools/list", protocol=protocol, headers=headers)
-            assert response.status_code == status, response.text
+            assert response.status_code not in (401, 403), response.text
         if protocol == MODERN:
-            return  # Auth and origin refusals above must precede the protocol gate.
+            return
         bounded.max_body_bytes = 128
         response = await rpc(
             client,

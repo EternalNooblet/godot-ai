@@ -36,8 +36,8 @@ the newest on macOS. Read the workflow for the conflict and reload steps.
 
 ## Choose the editor
 
-The Claude web hook verifies the backend at `http://127.0.0.1:PORT/mcp` before
-sending credentials. With multiple editors, set `GODOT_AI_SESSION_ID` for this
+The Claude web hook checks the open backend at `http://127.0.0.1:PORT/mcp` before
+connecting. With multiple editors, set `GODOT_AI_SESSION_ID` for this
 checkout. The hook checks the project path even with an explicit pin.
 Check `session_manage(op="list")` and match the absolute project path and editor
 PID. If needed, start the editor in another terminal from this checkout.
@@ -47,7 +47,7 @@ GODOT_AI_ALLOW_HEADLESS=1 GODOT_AI_DISABLE_TELEMETRY=true \
   godot --headless --path tests/godot --editor
 ```
 
-The runner loads the private credential for its endpoint. Check the port in
+No token or credential is needed for the open endpoint. Check the port in
 the editor log. New installations default to 8642. Override it when necessary.
 
 ```bash
@@ -84,8 +84,8 @@ editor you started.
 
 ## Verify lifecycle and updates throughout implementation
 
-Use only isolated projects and separate settings, client configs and capability
-directories. Keep caches outside the project. Follow the [worktree rules](../AGENTS.md#worktrees).
+Use only isolated projects and separate settings, client configs and discovery
+records. Keep caches outside the project. Follow the [worktree rules](../AGENTS.md#worktrees).
 Inspect a clean visible editor before and after each meaningful change. Load
 real handlers first. Keep deliberate failure tests in a separate editor.
 
@@ -112,7 +112,7 @@ editors, discard user changes or clean user directories.
    responses after each action. A socket loss must not kill a healthy backend.
 4. Click **Update** in the actual dock. Observe its confirmation, progress,
    activation, and completion. Verify the installed tree, client configuration,
-   and authenticated tool calls after activation, and compare editor PIDs. Current updates and the final v3 capsule retain the editor. The untouched 4.0.4 updater restarts on its first crossing.
+   and tool calls after activation, and compare editor PIDs. Current updates and the final v3 capsule retain the editor. The untouched 4.0.4 updater restarts on its first crossing.
 5. Record editor and server PIDs, versions, logs, scene continuity, and every
    manual recovery action. Agree on the allowed editor and client restarts
    before evaluating whether the update is seamless. A harness that expects a
@@ -168,7 +168,7 @@ record the original profile design.
 
 For reproducible diagnostics use a checked-in profile, approved seed, explicit
 target route and exact disposable-project binding. Create the marker file in the
-disposable project root with the single token documented in [Storm safety](#storm-safety):
+disposable project root with the single marker string documented in [Storm safety](#storm-safety):
 
 ```bash
 python script/stormtest.py \
@@ -235,7 +235,7 @@ Locked profiles permit only `CONNECTION` and `EDITOR_NOT_READY`, only for the
 affected target while an explicit reload window is open. The window opens only
 after that target's workers finish their current operations in `multi-editor`.
 In `reload-churn` it opens immediately before reload so work continues during
-the reload. Both close after exactly one distinct authenticated replacement
+the reload. Both close after exactly one distinct replacement
 with the original editor PID and canonical project path is pinned and the
 scratch scene is recovered. In `multi-editor`, sibling workers retire their old
 clients before reload and must also prove a pinned `editor_state` read with
@@ -271,11 +271,11 @@ tools create disposable signing/TLS fixtures and exercise the CI shell helpers.
 
 Prepare and launch Windows fixtures under the same user context. Files created
 by a separate sandbox account can deny the editor's child Python process access
-to its launcher. If startup exits before publishing proof, inspect captured
+to its launcher. If startup exits before publishing its discovery record, inspect captured
 stderr and fixture ACLs before attributing the failure to the plugin.
 
 On Linux, use the [sandbox guide](steam-capability-directory.md). Test the real
-Steam or Flatpak runtime, including host clients, private credential access,
+Steam or Flatpak runtime, including host clients, discovery-record access,
 config path resolution and refusals when grants are missing. The
 [Linux reproduction notes](https://github.com/hi-godot/godot-ai/blob/91231285bbfdfd9a882288fdfa1b322f45352130/docs/verification.md#L99-L166)
 record the exact sandbox setup and limits of those observations.

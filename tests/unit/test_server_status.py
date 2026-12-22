@@ -16,9 +16,7 @@ from godot_ai.protocol.attach import (
 from godot_ai.telemetry import TelemetryConfig, latch_runtime_opt_out
 from tests.conftest import (
     LOOPBACK_TEST_CLIENT,
-    TEST_HTTP_AUTH_HEADERS,
     TEST_TRANSPORT_CAPABILITIES,
-    TEST_WS_CAPABILITY,
     isolate_capability_directory,
 )
 from tests.conftest import (
@@ -26,7 +24,7 @@ from tests.conftest import (
 )
 
 
-def test_every_http_route_requires_the_distinct_http_capability() -> None:
+def test_every_http_route_is_open_without_authorization() -> None:
     server = create_server(ws_port=9554)
     client = TestClient(
         server.http_app(transport="streamable-http"),
@@ -34,23 +32,25 @@ def test_every_http_route_requires_the_distinct_http_capability() -> None:
         client=LOOPBACK_TEST_CLIENT,
     )
 
-    for method, path in (
-        ("GET", "/godot-ai/status"),
-        ("POST", "/godot-ai/lease/register"),
-        ("POST", "/mcp"),
-    ):
-        response = client.request(method, path)
-        assert response.status_code == 401
-        assert response.json()["error"]["code"] == "TRANSPORT_AUTH_REQUIRED"
+    status = client.get("/godot-ai/status")
+    assert status.status_code == 200
+    assert status.json()["name"] == "godot-ai"
 
-        crossed = client.request(
-            method,
-            path,
-            headers={"Authorization": f"Bearer {TEST_WS_CAPABILITY}"},
-        )
-        assert crossed.status_code == 401
+    registered = client.post(
+        "/godot-ai/lease/register",
+        json={"instance_id": status.json()["instance_id"]},
+    )
+    assert registered.status_code == 200
 
-    assert client.get("/godot-ai/status", headers=TEST_HTTP_AUTH_HEADERS).status_code == 200
+    ## /mcp reaches the bounded transport without any bearer challenge: an
+    ## unsupported protocol is rejected by the protocol gate, not auth.
+    response = client.post(
+        "/mcp",
+        headers={"mcp-protocol-version": "2026-07-28"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "MCP_PROTOCOL_UNSUPPORTED"
+    assert "TRANSPORT_AUTH_REQUIRED" not in response.text
 
 
 def test_status_names_only_a_single_connected_project() -> None:
@@ -77,14 +77,11 @@ def test_status_route_reports_live_server_version():
     assert server.version == __version__
     app = server.http_app(transport="streamable-http")
     ## ``base_url`` overrides Starlette TestClient's default ``testserver``
-    ## Host header. The DNS-rebinding guard (origin_guard.py) rejects any
-    ## non-loopback Host, so without this the request 403s before
-    ## reaching the status route. See audit-v2 finding #1 (#345).
+    ## Host header; the route is open and requires no auth header.
     client = TestClient(
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     response = client.get("/godot-ai/status")
@@ -121,7 +118,6 @@ def test_status_route_telemetry_enabled_rereads_env(monkeypatch, isolated_data_d
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     before = client.get("/godot-ai/status")
@@ -147,7 +143,6 @@ def test_status_route_telemetry_enabled_reflects_the_runtime_latch(isolated_data
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     assert client.get("/godot-ai/status").json()["telemetry_enabled"] is True
@@ -175,7 +170,6 @@ def test_status_route_package_path_points_at_loaded_package_dir():
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     response = client.get("/godot-ai/status")
@@ -364,7 +358,6 @@ def test_status_route_reports_active_attach_lease_count():
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     instance_id = client.get("/godot-ai/status").json()["instance_id"]
@@ -397,7 +390,6 @@ def test_status_lease_count_tracks_multiple_bridges():
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     instance_id = client.get("/godot-ai/status").json()["instance_id"]

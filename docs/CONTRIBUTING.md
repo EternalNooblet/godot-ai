@@ -57,6 +57,8 @@ before writing. The session identifies the editor. The server can run another ch
 
 Enable **Developer mode** in the Godot AI dock to see **Start Managed Server**
 or **Restart Managed Server**. An external server stays under its launcher's control.
+The server listens on all interfaces without authentication; use a trusted
+network or firewall its HTTP and WebSocket ports while developing.
 
 For Python auto-reload, use the terminal launcher below. Check its `Serving worktree`
 and `PYTHONPATH` lines for your checkout and its `src/`. If you cannot confirm the

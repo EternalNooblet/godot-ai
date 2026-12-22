@@ -251,16 +251,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         metavar="CIDR",
         default=None,
         help=(
-            "Expose the server to a named LAN range for remote agents (issue "
-            "#421). Takes a CIDR or bare IP (repeatable, or comma-separated), "
-            "e.g. --allow-host 192.168.1.0/24. When set, HTTP binds "
-            "off loopback; the editor WebSocket remains loopback-only. HTTP access "
-            "is gated on the real socket peer address "
-            "(unforgeable) falling inside these networks ONLY — the Host header "
-            "is range-checked too but is not the authority, and browser Origin "
-            "/ Sec-Fetch-Site checks stay on. Omit for the default loopback-only "
-            "behavior. Prefer an SSH tunnel / Tailscale on untrusted networks; "
-            "only name ranges you trust."
+            "Legacy compatibility flag; accepted but ignored. The server binds "
+            "all interfaces and requires no host allowlist or authentication."
         ),
     )
     parser.add_argument(
@@ -283,8 +275,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     except ValueError as exc:
         parser.error(str(exc))
 
-    ## #421: parse --allow-host CIDRs. A typo here fails loudly at startup
-    ## rather than silently binding loopback-only (or worse, wide open).
+    ## Parse --allow-host for CLI compatibility. The parser is tolerant and the
+    ## flag no longer affects binding or access.
     from godot_ai.transport.origin_guard import parse_allow_hosts
 
     try:
@@ -293,13 +285,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error(str(exc))
 
     ## v4 has one stdio architecture: the client-owned attach bridge talks to
-    ## the shared authenticated HTTP backend. It never constructs an in-process
+    ## the shared open HTTP backend. It never constructs an in-process
     ## WebSocket server with an unpublishable HTTP identity.
     if args.transport == "stdio":
         if args.reload:
             parser.error("--reload requires an HTTP transport")
-        if allow_host_networks:
-            parser.error("--allow-host requires an HTTP transport")
         if args.owner_pid is not None:
             parser.error("--owner-pid requires an HTTP transport")
         if args.pid_file is not None:
@@ -349,15 +339,19 @@ def _serve(
     held_http = held_ws = None
     http_host = None
     if args.transport in ("sse", "streamable-http"):
-        ## Widen the HTTP bind off loopback only when an allowlist is named.
-        ## The DNS-rebinding guard still gates every request by the CIDR(s).
-        ## The host is passed to uvicorn explicitly below, so FASTMCP_HOST in
-        ## the environment cannot move it (#1316).
+        ## Bind all interfaces by default; the host is passed to uvicorn
+        ## explicitly below, so FASTMCP_HOST in the environment cannot move it.
         http_host = http_bind_host(allow_host_networks)
         held_http = preflight_check_port(
             args.port, label="HTTP", setting="godot_ai/http_port", host=http_host
         )
-        held_ws = preflight_check_port(args.ws_port, label="WebSocket", setting="godot_ai/ws_port")
+        ## The WebSocket listener also binds all interfaces by default.
+        held_ws = preflight_check_port(
+            args.ws_port,
+            label="WebSocket",
+            setting="godot_ai/ws_port",
+            host="0.0.0.0",
+        )
 
     from godot_ai.runtime_info import install_pid_file
 

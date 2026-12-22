@@ -1,4 +1,5 @@
 # Shared MCP session lifetime. Source after SERVER_URL and HEADERS are set.
+# Requests are unauthenticated; HEADERS carries JSON/SSE content negotiation.
 # Call in the parent shell so SESSION_ID survives; callers own their EXIT trap.
 close_mcp_session() {
   if [ -z "$SESSION_ID" ]; then

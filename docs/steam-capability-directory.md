@@ -17,7 +17,7 @@ install -d -m 700 -- "$GODOT_AI_CAPABILITY_DIR"
 ```
 
 Start both apps from that terminal so they share the same directory.
-Keep credentials out of client settings. Never change system directory permissions.
+Keep the discovery record out of client settings. Never change system directory permissions.
 
 ## Steam, Flatpak, and directory permissions
 
@@ -33,7 +33,7 @@ If `listener_tools_missing` appears, restore `/proc` access inside the editor
 environment or install `lsof` or `iproute2` there and retry. Group or other
 write access normally disqualifies an ancestor. Root-owned sticky system
 temporary directories (`/tmp`, `/private/tmp` and `/var/tmp`) are exceptions.
-Keep the capability directory itself private with mode `0700`.
+Keep the discovery-record directory itself private with mode `0700`.
 
 ## Flatpak: the per-app runtime directory
 
@@ -58,7 +58,7 @@ set.
 
 If the editor has a private home, **Configure** and **Remove** refuse to
 write settings invisible to host clients. Grant access to the client
-directories and the credential directory. For Cursor and VS Code use
+directories and the discovery-record directory. For Cursor and VS Code use
 
 ```sh
 flatpak override --user org.godotengine.Godot \
@@ -67,7 +67,7 @@ flatpak override --user org.godotengine.Godot \
   --filesystem=xdg-config/godot-ai:create
 ```
 
-`--filesystem=xdg-config` on its own covers the credentials and every client
+`--filesystem=xdg-config` on its own covers the discovery records and every client
 that keeps its settings under `~/.config`. Flatpak mounts a granted directory
 only if it exists when Godot starts, so start the client once first, or add
 `:create` as on the last line. Grant the directory, not the settings file: a
@@ -86,7 +86,7 @@ launcher, and
 [the remote-agent recipe](client-configuration.md#agents-on-another-machine-or-in-a-container)
 shows the command otherwise. Put it in the client's own settings file, then
 give Godot and the client the per-app runtime directory above, so the
-client's bridge finds Godot's credentials.
+client's bridge finds Godot's shared discovery record.
 
 ## Choose and verify a shared location
 
@@ -121,7 +121,7 @@ GODOT_AI_CAPABILITY_DIR=/absolute/verified/shared/private/godot-ai \
 ```
 
 A successful result validates that view's ancestors. It does not prove that
-both processes see the same files. It prints a directory path, not credentials.
+both processes see the same files. It prints a directory path, not record contents.
 If `godot_ai` is not importable, use the backend's Python environment rather
 than interpreting that import failure as a directory failure.
 
@@ -154,9 +154,10 @@ side needs its own valid path to those same files.
 
 Start the sandboxed Godot, then connect with the outside client. Ask the client
 for `editor_state` and confirm it identifies the intended project/editor.
-This checks the authenticated client-to-backend-to-editor connection. A running
+This checks the client-to-backend-to-editor connection. A running
 backend, matching environment strings, or a directory-validation result alone
-does not establish that connection. Do not print or share the capability JSON.
+does not establish that connection. The discovery record holds only non-secret
+discovery metadata with fixed placeholders.
 
 `GODOT_AI_CAPABILITY_DIR` is a POSIX override and is unsupported on Windows.
 

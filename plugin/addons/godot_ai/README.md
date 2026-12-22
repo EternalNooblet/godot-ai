@@ -13,7 +13,22 @@ if you are moving from v3.
 1. Install Godot AI from the **Asset Store** tab.
 2. Enable **Project → Project Settings → Plugins → Godot AI**.
 3. Open **Godot AI → Clients & Tools** and choose your app. Click
-   **Configure** or follow its manual setup instructions.
+   **Configure** or follow its manual setup instructions. Local clients launch
+   `godot-ai attach` over stdio and need no token.
+
+## Networking and security
+
+The MCP HTTP server (default `8642`) and editor WebSocket (default `9500`)
+listen on all interfaces by default with no authentication or allowlist. Local
+clients are configured automatically; remote HTTP clients can use
+`http://<host>:8642/mcp` directly or discover servers through mDNS
+`_godot-ai._tcp.local.` (best effort). The optional `godot_ai/server_host`
+Editor Setting connects the editor to a remote server instead of spawning a
+local one.
+
+Any network peer that can reach these ports can edit project files and run
+code in the editor with your account’s permissions. Use a trusted network or
+firewall the ports on shared networks.
 
 ## Requirements
 

@@ -57,8 +57,9 @@ For a new install, use **Godot 4.7 or later in the 4.x series** and an MCP clien
 <summary><strong>Connecting a client</strong></summary>
 
 If the dock shows **Run this manually**, copy the command. It starts
-`godot-ai attach` with the right version, ports, and tools.
-A bare HTTP URL cannot authenticate.
+`godot-ai attach` with the right version, ports, and tools. Remote clients can
+also use the open HTTP endpoint `http://<host>:8642/mcp` directly or discover
+servers through mDNS `_godot-ai._tcp.local.` (best effort).
 
 Pi Coding Agent needs an MCP extension that reads `~/.pi/agent/mcp.json`.
 Godot AI v4 doesn't support Cherry Studio. Remove its v3 entry in Cherry Studio.
@@ -140,8 +141,11 @@ requires a .NET editor. Run the build separately to see compiler errors.
 
 ## Security
 
-Connect only AI clients you trust. They can [run project code in the
-editor](plugin-architecture.md#security-model) with your account’s permissions.
+The Python server and editor WebSocket are open on all network interfaces by
+default. **Any network peer that can reach port `8642` (HTTP MCP) or `9500`
+(editor WebSocket) can edit your project files and run code in the editor with
+your account’s permissions.** Use Godot AI only on a trusted network, or
+firewall/VPN those ports on a shared network.
 
 The updater verifies the release signature and every file before installation.
 Keep Godot AI up to date and follow the
@@ -153,17 +157,19 @@ Keep Godot AI up to date and follow the
 ```text
 MCP client
   → godot-ai attach (stdio)
-  → Python server (authenticated HTTP)
-  → Godot editor plugin (authenticated WebSocket)
+  → Python server (open HTTP, all interfaces)
+  → Godot editor plugin (plain unauthenticated WebSocket, all interfaces)
 ```
 
 New installs use HTTP port `8642` and WebSocket port `9500`. Upgrades keep
-your saved ports. Both connections use separate rotating credentials.
-The editor WebSocket accepts only local connections.
-
-These controls cannot protect you from a compromised process running as
-your user. On Windows, Godot AI does not guarantee isolation from other
-local accounts.
+your saved ports; the port picker still supports custom ports. Both connections
+require no authentication, token, or credentials, and the browser
+Origin/DNS-rebinding/allow-host guard is gone. Remote clients can connect
+directly at `http://<host>:<port>/mcp` or find servers via mDNS
+`_godot-ai._tcp.local.` (best effort). The optional `godot_ai/server_host`
+setting points the editor plugin at a remote server; the default local spawn
+is unchanged. The capability record is kept only as non-secret discovery
+metadata with fixed placeholders.
 
 [Security model](plugin-architecture.md#security-model) ·
 [Package trust boundaries](releasing.md#package-trust-boundaries)

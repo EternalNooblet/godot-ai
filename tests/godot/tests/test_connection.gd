@@ -95,7 +95,7 @@ const _TEST_CLIENT_NONCE := "010101010101010101010101010101010101010101010101010
 const _TEST_SERVER_NONCE := "0202020202020202020202020202020202020202020202020202020202020202"
 
 
-func test_auth_hello_is_metadata_free_and_never_sends_capability() -> void:
+func test_auth_hello_is_metadata_free() -> void:
 	var payload := McpConnection._build_auth_hello(_TEST_CLIENT_NONCE)
 	assert_eq(payload.size(), 3)
 	assert_eq(payload.get("type"), "auth_hello")
@@ -106,60 +106,26 @@ func test_auth_hello_is_metadata_free_and_never_sends_capability() -> void:
 	assert_false(payload.has("auth_token"))
 
 
-func test_proof_helpers_match_python_wire_vectors() -> void:
-	assert_eq(
-		McpConnection._server_proof(
-			_TEST_CAPABILITY, _TEST_CLIENT_NONCE, _TEST_SERVER_NONCE, "4.0.0"
-		),
-		"8e329ffea7bb0a5d61f3ad43c948068d4f4707865df1dcb03551831e6b3de125",
-	)
-	assert_eq(
-		McpConnection._client_proof(
-			_TEST_CAPABILITY,
-			_TEST_CLIENT_NONCE,
-			_TEST_SERVER_NONCE,
-			"4.0.0",
-			"game@a3f2",
-			"4.7.0",
-			"/tmp/game",
-			"4.0.0",
-			"ready",
-			123,
-			"dev_venv",
-		),
-		"9e7fa961162b4d197d909f925c98bcb03a7ecc3d0176dceecaf47f7498daeef0",
-	)
-
-
-func test_client_proof_binds_every_metadata_field() -> void:
-	var fields: Array = [
-		_TEST_CAPABILITY, _TEST_CLIENT_NONCE, _TEST_SERVER_NONCE, "4.0.0",
-		"game@a3f2", "4.7.0", "/tmp/game", "4.0.0", "ready", 123, "dev_venv",
-	]
-	var replacements: Array = [
-		"d".repeat(64), "e".repeat(32), "f".repeat(32), "4.0.1",
-		"game@other", "4.7.1", "/tmp/other", "4.0.1", "busy", 124, "uvx",
-	]
-	var baseline := _client_proof_from_fields(fields)
-	for index in fields.size():
-		var changed := fields.duplicate()
-		changed[index] = replacements[index]
-		assert_ne(baseline, _client_proof_from_fields(changed), "input %d must bind proof" % index)
-
-
-func test_capability_and_proof_shapes_are_strict() -> void:
+func test_nonce_shape_helper_accepts_only_lower_hex_64() -> void:
 	assert_true(McpConnection._is_lower_hex_64(_TEST_CAPABILITY))
 	assert_false(McpConnection._is_lower_hex_64(""))
 	assert_false(McpConnection._is_lower_hex_64("A".repeat(64)))
 	assert_false(McpConnection._is_lower_hex_64("g".repeat(64)))
-	assert_true(McpConnection._constant_time_equal("abc", "abc"))
-	assert_false(McpConnection._constant_time_equal("abc", "abd"))
-	assert_false(McpConnection._constant_time_equal("abc", "ab"))
-
-
-func test_authenticated_response_contains_metadata_but_no_raw_capability() -> void:
+	## The client never requires a token to begin the handshake.
 	var conn := McpConnection.new()
-	conn.auth_token = _TEST_CAPABILITY
+	conn.authorize_transport(9555, "")
+	assert_eq(conn.ws_port, 9555, "tokenless authorize still applies the port")
+	assert_eq(conn.auth_token, "")
+	conn.free()
+	var conn_with_token := McpConnection.new()
+	conn_with_token.authorize_transport(9555, "not-a-64-hex-token")
+	assert_eq(conn_with_token.ws_port, 9555, "legacy token argument is ignored, not validated")
+	assert_eq(conn_with_token.auth_token, "")
+	conn_with_token.free()
+
+
+func test_authenticated_response_contains_metadata_but_no_proofs_or_token() -> void:
+	var conn := McpConnection.new()
 	conn._session_id = "game@a3f2"
 	conn._client_nonce = _TEST_CLIENT_NONCE
 	conn._server_nonce = _TEST_SERVER_NONCE
@@ -168,10 +134,50 @@ func test_authenticated_response_contains_metadata_but_no_raw_capability() -> vo
 	var payload := conn._build_auth_response()
 	assert_eq(payload.get("type"), "auth_response")
 	assert_eq(payload.get("protocol_version"), 2)
+	assert_eq(payload.get("client_nonce"), _TEST_CLIENT_NONCE)
+	assert_eq(payload.get("server_nonce"), _TEST_SERVER_NONCE)
 	assert_eq(payload.get("session_id"), "game@a3f2")
-	assert_true(McpConnection._is_lower_hex_64(payload.get("client_proof")))
-	assert_false(payload.has("auth_token"), "the capability must never cross the wire")
+	assert_eq(payload.get("readiness"), "ready")
+	assert_false(payload.has("client_proof"), "no proof is computed or sent")
+	assert_false(payload.has("server_proof"))
+	assert_false(payload.has("auth_token"))
 	conn.free()
+
+
+class _RecordingConnection extends McpConnection:
+	var sent: Array[Dictionary] = []
+
+	func _send_json(data: Dictionary, _allow_pre_auth := false) -> bool:
+		sent.append(data.duplicate(true))
+		return true
+
+
+func test_challenge_without_server_proof_is_accepted() -> void:
+	var conn := _RecordingConnection.new()
+	conn._client_nonce = _TEST_CLIENT_NONCE
+	conn._session_id = "game@a3f2"
+	conn._last_readiness = "ready"
+	conn._handle_auth_challenge({
+		"type": "auth_challenge",
+		"protocol_version": 2,
+		"client_nonce": _TEST_CLIENT_NONCE,
+		"server_nonce": _TEST_SERVER_NONCE,
+		"server_version": "4.0.0",
+	})
+	assert_true(conn._server_verified)
+	assert_true(conn._auth_response_sent)
+	assert_eq(conn.sent.size(), 1)
+	assert_eq(conn.sent[0].get("type"), "auth_response")
+	assert_false(conn.sent[0].has("client_proof"))
+	conn.free()
+
+
+func test_websocket_url_uses_configured_host() -> void:
+	assert_eq(McpConnection.websocket_url("", 9500), "ws://127.0.0.1:9500")
+	assert_eq(McpConnection.websocket_url("127.0.0.1", 9500), "ws://127.0.0.1:9500")
+	assert_eq(McpConnection.websocket_url("godot.example.local", 9500), "ws://godot.example.local:9500")
+	assert_eq(McpConnection.websocket_url("fd00::5", 9500), "ws://[fd00::5]:9500")
+	assert_eq(McpConnection.websocket_url("[fd00::5]", 9500), "ws://[fd00::5]:9500")
 
 
 func test_simple_ack_only_completes_after_verified_challenge_and_response() -> void:
@@ -201,14 +207,7 @@ func test_simple_ack_only_completes_after_verified_challenge_and_response() -> v
 		conn.free()
 
 
-func _client_proof_from_fields(fields: Array) -> String:
-	return McpConnection._client_proof(
-		fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
-		fields[6], fields[7], fields[8], fields[9], fields[10],
-	)
-
-
-func test_ack_requires_no_final_hmac_but_rejects_extra_fields() -> void:
+func test_ack_rejects_extra_fields() -> void:
 	var conn := McpConnection.new()
 	conn._server_verified = true
 	conn._auth_response_sent = true
@@ -226,7 +225,6 @@ func test_ack_requires_no_final_hmac_but_rejects_extra_fields() -> void:
 
 func test_close_diagnostics_are_actionable_and_never_downgrade() -> void:
 	var conn := McpConnection.new()
-	conn.auth_token = _TEST_CAPABILITY
 	var auth := conn._handshake_close_diagnostic(McpConnection.CLOSE_CODE_AUTH_FAILED)
 	var protocol := conn._handshake_close_diagnostic(McpConnection.CLOSE_CODE_PROTOCOL_MISMATCH)
 	var old_server := conn._handshake_close_diagnostic(1011, false)
@@ -235,7 +233,6 @@ func test_close_diagnostics_are_actionable_and_never_downgrade() -> void:
 	assert_eq(old_server.get("reason_code"), "ws_handshake_failed")
 	assert_contains(str(old_server.get("reason")), "update/restart")
 	assert_false(auth.has("recovery_action"))
-	assert_eq(conn.auth_token, _TEST_CAPABILITY, "auth failures must never erase capability")
 	conn.free()
 
 
@@ -314,7 +311,6 @@ func test_transport_revocation_disconnects_and_prevents_queued_dispatch() -> voi
 		return {"data": {}})
 	dispatcher.enqueue({"request_id": "req-revoked", "command": "mutate", "params": {}})
 	conn.dispatcher = dispatcher
-	conn.auth_token = _TEST_CAPABILITY
 	conn._connected = true
 	conn._handshake_complete = true
 	conn.set_process(true)
@@ -352,7 +348,6 @@ func test_peer_inbound_buffer_is_full_size_before_connecting() -> void:
 	## The same must hold for the fresh peer a reconnect creates.
 	var conn := McpConnection.new()
 	conn.log_buffer = McpLogBuffer.new()
-	conn.auth_token = _TEST_CAPABILITY
 	conn.ws_port = 1
 	conn._attempt_reconnect()
 	assert_eq(conn._peer.inbound_buffer_size, McpConnection.OUTBOUND_BUFFER_LIMIT_BYTES,

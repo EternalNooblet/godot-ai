@@ -301,10 +301,8 @@ static func find_all_pids_on_port(port: int, trace: Callable = Callable(), snaps
 
 ## Whether the operating system shows the TCP listener on loopback `port` as
 ## owned by the current user, with no other user's listener on that port.
-## This is the only identity evidence available for a listener that cannot
-## answer the status proof, so every unreadable or ambiguous answer is "no".
-## A process of the same user can already read the capability record, so a
-## credential sent to such a listener discloses nothing new.
+## Used for local lifecycle diagnostics; every unreadable or ambiguous answer
+## is "no".
 static func port_listeners_are_own(port: int) -> bool:
 	if port < 1 or port > 65535:
 		return false

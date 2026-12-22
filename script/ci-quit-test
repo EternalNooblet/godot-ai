@@ -13,8 +13,7 @@ source "$SCRIPT_DIR/_ci_env.sh"
 source "$SCRIPT_DIR/_ci_session_guard.sh"
 
 SERVER_URL="$MCP_SERVER_URL"
-ci_load_http_auth
-HEADERS=("${HTTP_AUTH_HEADERS[@]}" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
+HEADERS=(-H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
 SESSION_ID=""
 source "$SCRIPT_DIR/_ci_mcp.sh"
 trap close_mcp_session EXIT

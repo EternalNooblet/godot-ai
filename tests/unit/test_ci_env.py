@@ -1,4 +1,4 @@
-"""Contracts for capability-authenticated shell smoke clients."""
+"""Contracts for open-server shell smoke discovery helpers."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from godot_ai.transport.capability import (
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_ENV = ROOT / "script" / "_ci_env.sh"
+AUTH_HELPER = ROOT / "script" / "_transport_auth.py"
 LOCAL_HTTP_CAPABILITY = "local-ci-http-capability-0123456789abcdef"
 REMOTE_HTTP_CAPABILITY = "remote-ci-http-capability-0123456789abcdef"
 WS_CAPABILITY = "0123456789abcdef" * 4
@@ -38,7 +39,7 @@ def _environment(**overrides: str) -> dict[str, str]:
     return environment
 
 
-def _load_http_auth(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _load_discovery(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("bash is required for shell harness contracts")
@@ -46,8 +47,8 @@ def _load_http_auth(environment: dict[str, str]) -> subprocess.CompletedProcess[
         [
             bash,
             "-c",
-            'set -euo pipefail; source "$1"; ci_load_http_auth; '
-            'printf "%s\\n" "${HTTP_AUTH_HEADERS[@]}"',
+            'set -euo pipefail; source "$1"; ci_load_http_discovery; '
+            'printf "%s\\n" "$HTTP_DISCOVERY_INSTANCE"',
             "ci-env-test",
             str(CI_ENV),
         ],
@@ -66,13 +67,22 @@ def _capability_fixture(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     return directory, {CAPABILITY_DIR_ENV: str(directory)}
 
 
-def test_ci_env_uses_current_capability_api() -> None:
+def test_ci_env_uses_public_discovery_api() -> None:
     source = CI_ENV.read_text(encoding="utf-8")
+    helper = AUTH_HELPER.read_text(encoding="utf-8")
 
     assert "capability_from_env" not in source
-    assert "from _transport_auth import raw_capability" in source
+    assert "raw_capability" not in source
+    assert "Authorization" not in source
+    assert "Bearer" not in source
+    assert "from _transport_auth import discovery_instance" in source
+    assert 'HTTP_DISCOVERY_INSTANCE="$instance"' in source
     assert "read_capabilities" not in source
     assert "validate_capability" not in source
+    assert "Authorization" not in helper
+    assert "Bearer" not in helper
+    assert "def discovery_record(" in helper
+    assert "def discovery_instance(" in helper
 
 
 @pytest.mark.parametrize(
@@ -83,7 +93,7 @@ def test_ci_env_uses_current_capability_api() -> None:
         "http://[::1]:18123/mcp",
     ),
 )
-def test_ci_env_reads_loopback_capability_record_and_ignores_environment(
+def test_ci_env_reads_loopback_discovery_record_and_ignores_environment(
     tmp_path: Path,
     url: str,
 ) -> None:
@@ -95,7 +105,7 @@ def test_ci_env_reads_loopback_capability_record_and_ignores_environment(
         instance_nonce=INSTANCE_NONCE,
         directory=capability_dir,
     )
-    result = _load_http_auth(
+    result = _load_discovery(
         _environment(
             **{
                 "MCP_SERVER_URL": url,
@@ -106,61 +116,31 @@ def test_ci_env_reads_loopback_capability_record_and_ignores_environment(
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [
-        "-H",
-        f"Authorization: Bearer {LOCAL_HTTP_CAPABILITY}",
-    ]
+    assert result.stdout.splitlines() == [INSTANCE_NONCE]
+    assert "Authorization" not in result.stdout
 
 
-def test_ci_env_validates_remote_http_capability_without_requiring_websocket_token() -> None:
-    result = _load_http_auth(
+def test_ci_env_reads_https_discovery_record_by_port(tmp_path: Path) -> None:
+    capability_dir, capability_environment = _capability_fixture(tmp_path)
+    write_capabilities(
+        443,
+        LOCAL_HTTP_CAPABILITY,
+        WS_CAPABILITY,
+        instance_nonce=INSTANCE_NONCE,
+        directory=capability_dir,
+    )
+    result = _load_discovery(
         _environment(
             **{
                 "MCP_SERVER_URL": "https://remote.example.invalid/mcp",
-                HTTP_CAPABILITY_ENV: REMOTE_HTTP_CAPABILITY,
+                **capability_environment,
+                HTTP_CAPABILITY_ENV: "invalid remote capability value",
             }
         )
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [
-        "-H",
-        f"Authorization: Bearer {REMOTE_HTTP_CAPABILITY}",
-    ]
-
-
-@pytest.mark.parametrize("capability", (None, "too-short", "a" * 32 + "\nInjected: yes"))
-def test_ci_env_rejects_missing_or_invalid_remote_http_capability(
-    capability: str | None,
-) -> None:
-    environment = _environment(MCP_SERVER_URL="https://remote.example.invalid/mcp")
-    if capability is not None:
-        environment[HTTP_CAPABILITY_ENV] = capability
-
-    result = _load_http_auth(environment)
-
-    assert result.returncode != 0
-    assert result.stdout == ""
-    assert f"invalid {HTTP_CAPABILITY_ENV}" in result.stderr
-
-
-def test_ci_env_does_not_fall_back_to_environment_for_missing_loopback_record(
-    tmp_path: Path,
-) -> None:
-    _capability_dir, capability_environment = _capability_fixture(tmp_path)
-    result = _load_http_auth(
-        _environment(
-            **{
-                "MCP_SERVER_URL": "http://127.0.0.1:18124/mcp",
-                **capability_environment,
-                HTTP_CAPABILITY_ENV: REMOTE_HTTP_CAPABILITY,
-            }
-        )
-    )
-
-    assert result.returncode != 0
-    assert result.stdout == ""
-    assert "missing Godot AI HTTP capability record" in result.stderr
+    assert result.stdout.splitlines() == [INSTANCE_NONCE]
 
 
 @pytest.mark.parametrize(
@@ -168,14 +148,49 @@ def test_ci_env_does_not_fall_back_to_environment_for_missing_loopback_record(
     (
         "http://remote.example.invalid/mcp",
         "http://127.0.0.1.evil.invalid/mcp",
-        "http://localhost@remote.example.invalid/mcp",
-        "https://user:password@remote.example.invalid/mcp",
-        "ftp://remote.example.invalid/mcp",
-        "https:///mcp",
     ),
 )
-def test_ci_env_rejects_unsafe_target_before_exposing_capability(url: str) -> None:
-    result = _load_http_auth(
+def test_ci_env_rejects_missing_loopback_record_without_environment_fallback(
+    tmp_path: Path,
+    url: str,
+) -> None:
+    _capability_dir, capability_environment = _capability_fixture(tmp_path)
+    result = _load_discovery(
+        _environment(
+            **{
+                "MCP_SERVER_URL": url,
+                **capability_environment,
+                HTTP_CAPABILITY_ENV: REMOTE_HTTP_CAPABILITY,
+            }
+        )
+    )
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "missing Godot AI discovery record" in result.stderr
+    assert REMOTE_HTTP_CAPABILITY not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "url, message",
+    (
+        ("ftp://remote.example.invalid/mcp", "discovery target must be"),
+        (
+            "http://localhost@remote.example.invalid/mcp",
+            "discovery target must be",
+        ),
+        (
+            "https://user:password@remote.example.invalid/mcp",
+            "discovery target must be",
+        ),
+        ("https:///mcp", "discovery target must be"),
+        ("http://127.0.0.1:not-a-port/mcp", "invalid discovery target port"),
+    ),
+)
+def test_ci_env_rejects_unsafe_target_before_loading_record(
+    url: str, message: str
+) -> None:
+    result = _load_discovery(
         _environment(
             **{
                 "MCP_SERVER_URL": url,
@@ -185,5 +200,5 @@ def test_ci_env_rejects_unsafe_target_before_exposing_capability(url: str) -> No
     )
     assert result.returncode != 0
     assert result.stdout == ""
-    assert "capability target must be" in result.stderr
+    assert message in result.stderr
     assert REMOTE_HTTP_CAPABILITY not in result.stderr

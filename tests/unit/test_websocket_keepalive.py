@@ -51,6 +51,8 @@ async def test_start_passes_explicit_keepalive_settings() -> None:
     kwargs = await _capture_serve_kwargs()
     assert kwargs["ping_interval"] == DEFAULT_KEEPALIVE_PING_INTERVAL_SECONDS
     assert kwargs["ping_timeout"] == DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS
+    assert kwargs["host"] == "0.0.0.0"
+    assert "process_request" not in kwargs
 
 
 def test_keepalive_deadline_tolerates_a_long_editor_stall() -> None:

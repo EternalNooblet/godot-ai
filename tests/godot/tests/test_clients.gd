@@ -1050,6 +1050,44 @@ func test_http_url_uses_current_http_port() -> void:
 	)
 
 
+func test_server_host_setting_reads_trimmed_and_classifies_remote() -> void:
+	var es := EditorInterface.get_editor_settings()
+	assert_true(es != null, "EditorSettings unavailable")
+	var had := es.has_setting(McpSettings.SETTING_SERVER_HOST)
+	var saved: Variant = es.get_setting(McpSettings.SETTING_SERVER_HOST) if had else null
+	es.set_setting(McpSettings.SETTING_SERVER_HOST, " 192.168.1.10 ")
+	assert_eq(McpClientConfigurator.server_host(), "192.168.1.10")
+	assert_true(McpClientConfigurator.is_remote_server_host(McpClientConfigurator.server_host()))
+	for local in ["", " ", "127.0.0.1", "localhost", "::1", "[::1]"]:
+		assert_false(McpClientConfigurator.is_remote_server_host(local), local)
+	assert_true(McpClientConfigurator.is_remote_server_host("godot.example.local"))
+	var rejected := McpClientConfigurator.apply_endpoint_settings({"server_host": "http://bad/path"})
+	assert_false(bool(rejected.get("ok", true)), "scheme/path is not a host")
+	var applied := McpClientConfigurator.apply_endpoint_settings({"server_host": " 10.0.0.2 "})
+	assert_true(bool(applied.get("ok", false)))
+	assert_eq(McpClientConfigurator.server_host(), "10.0.0.2")
+	if had:
+		es.set_setting(McpSettings.SETTING_SERVER_HOST, saved)
+	else:
+		es.erase(McpSettings.SETTING_SERVER_HOST)
+
+
+func test_server_host_setting_is_registered() -> void:
+	var es := EditorInterface.get_editor_settings()
+	assert_true(es != null, "EditorSettings unavailable")
+	var had := es.has_setting(McpSettings.SETTING_SERVER_HOST)
+	var saved: Variant = es.get_setting(McpSettings.SETTING_SERVER_HOST) if had else null
+	McpClientConfigurator.ensure_settings_registered()
+	var present := es.has_setting(McpSettings.SETTING_SERVER_HOST)
+	var value: Variant = es.get_setting(McpSettings.SETTING_SERVER_HOST) if present else null
+	if had:
+		es.set_setting(McpSettings.SETTING_SERVER_HOST, saved)
+	elif present:
+		es.erase(McpSettings.SETTING_SERVER_HOST)
+	assert_true(present)
+	assert_true(value is String, "server host setting is a string")
+
+
 # ----- path template -----
 
 func test_path_template_expands_home() -> void:

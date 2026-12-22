@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """Live v4 lifecycle smoke: detect occupants without ambient kill authority.
 
-``stale`` plants an authenticated, mismatched godot-ai endpoint and proves the
-editor probes it but leaves it alive. ``foreign`` plants an unidentifiable
+``stale`` plants a branded godot-ai endpoint at a mismatched version and proves
+the editor probes it but leaves it alive. ``foreign`` plants an unidentifiable
 listener and proves it is also left alone. ``stale-compatible-reload`` starts a
-real capability-pair server, proves external adoption, reloads the plugin, and
-proves both the replacement session and external process survive.
+real external server, proves adoption, reloads the plugin, and proves both the
+replacement session and external process survive.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
-import hmac
 import json
 import os
 import platform
@@ -43,7 +41,9 @@ HTTP_PORT = int(os.environ.get("GODOT_AI_HTTP_PORT", "8642"))
 WS_PORT = int(os.environ.get("GODOT_AI_WS_PORT", "9500"))
 STALE_VERSION = "0.0.0-stale"
 OCCUPANT_READY_MARKER = "smoke occupant bound"
-PROBE_MARKER = "authenticated stale status probe"
+PROBE_MARKER = "stale status probe"
+HTTP_PLACEHOLDER = "public-http-capability-placeholder-000000000000"
+WEBSOCKET_PLACEHOLDER = "0" * 64
 
 
 class SmokeError(RuntimeError):
@@ -159,25 +159,44 @@ def write_capability_record(http: str, websocket: str, instance: str) -> None:
     staged.replace(path)
 
 
-def request_status(http_capability: str, timeout: float = 2.0) -> dict:
+def request_status(timeout: float = 2.0) -> dict:
     request = urllib.request.Request(
         f"http://127.0.0.1:{HTTP_PORT}/godot-ai/status",
-        headers={"Authorization": f"Bearer {http_capability}"},
+        headers={"Accept-Encoding": "identity"},
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read())
+        payload = json.loads(response.read())
+    if not isinstance(payload, dict) or payload.get("name") != "godot-ai":
+        raise ValueError("status did not identify itself as godot-ai")
+    return payload
 
 
-def wait_for_status(http_capability: str, expected: str, process: subprocess.Popen) -> dict:
+def current_discovery_instance() -> str:
+    try:
+        payload = json.loads(capability_path().read_text(encoding="ascii"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return ""
+    instance = payload.get("instance_nonce") if isinstance(payload, dict) else None
+    return instance if isinstance(instance, str) else ""
+
+
+def wait_for_status(expected: str, process: subprocess.Popen) -> dict:
     deadline = time.monotonic() + 45.0
     last_error: object = None
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise SmokeError(f"server exited early ({process.returncode})")
         try:
-            status = request_status(http_capability)
+            status = request_status()
             version = str(status.get("server_version", status.get("version", "")))
-            if version == expected:
+            instance = status.get("instance_id")
+            discovery = current_discovery_instance()
+            if (
+                version == expected
+                and isinstance(instance, str)
+                and instance
+                and (not discovery or instance == discovery)
+            ):
                 return status
         except (OSError, ValueError, urllib.error.URLError) as exc:
             last_error = exc
@@ -246,7 +265,6 @@ class _OccupantServer(LoopbackBind, ThreadingHTTPServer):
 
 
 class _OccupantHandler(BaseHTTPRequestHandler):
-    http_capability = ""
     instance = ""
     stale = False
 
@@ -258,22 +276,9 @@ class _OccupantHandler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
-        ## The editor never sends the bearer to a port it has not proven
-        ## (#1339). This occupant stands for a current-protocol server at a
-        ## stale version, so it answers the status proof. The HMACs are
-        ## spelled out here, independently of godot_ai.transport.status_proof.
-        key = self.http_capability.encode("ascii")
-        challenge = self.headers.get("X-Godot-AI-Status-Challenge", "")
-        expected = hmac.new(
-            key, b"godot-ai-status-request-v1\n" + challenge.encode("ascii", "replace"),
-            hashlib.sha256,
-        ).hexdigest()
-        if self.headers.get("Authorization") != f"GodotAI-Status-Proof {expected}":
-            self.send_response(401)
-            self.send_header("X-Godot-AI-Status-Proof-Version", "1")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
+        ## The status route is an unauthenticated discovery probe. This occupant
+        ## stands for a current-protocol server at a stale version, so it returns
+        ## branded status metadata naming its own instance.
         body = json.dumps(
             {
                 "name": "godot-ai",
@@ -282,26 +287,16 @@ class _OccupantHandler(BaseHTTPRequestHandler):
                 "instance_id": self.instance,
             }
         ).encode()
-        proof = hmac.new(
-            key,
-            b"godot-ai-status-response-v1\n"
-            + challenge.encode("ascii")
-            + b"\n"
-            + hashlib.sha256(body).hexdigest().encode("ascii"),
-            hashlib.sha256,
-        ).hexdigest()
         print(PROBE_MARKER, flush=True)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Godot-AI-Status-Proof", proof)
         self.end_headers()
         self.wfile.write(body)
 
 
 def serve_occupant(
     stale: bool,
-    http_capability: str,
     instance: str,
     http_port: int,
     ws_port: int,
@@ -310,7 +305,6 @@ def serve_occupant(
     HTTP_PORT = http_port
     WS_PORT = ws_port
     _OccupantHandler.stale = stale
-    _OccupantHandler.http_capability = http_capability
     _OccupantHandler.instance = instance
     server = _OccupantServer(("127.0.0.1", HTTP_PORT), _OccupantHandler)
     print(OCCUPANT_READY_MARKER, flush=True)
@@ -321,18 +315,16 @@ def run_occupant_mode(
     mode: str, godot: str, project: Path, log_dir: Path, timeout: float, capability_dir: Path
 ) -> int:
     stale = mode == "stale"
-    http_capability = secrets.token_urlsafe(32)
-    websocket = secrets.token_hex(32)
     instance = secrets.token_hex(16)
     if stale:
-        write_capability_record(http_capability, websocket, instance)
+        write_capability_record(HTTP_PLACEHOLDER, WEBSOCKET_PLACEHOLDER, instance)
 
     occupant = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            ("import runpy;m=runpy.run_path(%r);m['serve_occupant'](%r,%r,%r,%r,%r)")
-            % (__file__, stale, http_capability, instance, HTTP_PORT, WS_PORT),
+            ("import runpy;m=runpy.run_path(%r);m['serve_occupant'](%r,%r,%r,%r)")
+            % (__file__, stale, instance, HTTP_PORT, WS_PORT),
         ],
         stdout=(log_dir / f"{mode}-occupant.log").open("wb"),
         stderr=subprocess.STDOUT,
@@ -363,11 +355,8 @@ def run_occupant_mode(
             editor_output.close()
 
 
-async def reload_and_probe(http_capability: str) -> tuple[dict, dict]:
-    transport = StreamableHttpTransport(
-        f"http://127.0.0.1:{HTTP_PORT}/mcp",
-        headers={"Authorization": f"Bearer {http_capability}"},
-    )
+async def reload_and_probe() -> tuple[dict, dict]:
+    transport = StreamableHttpTransport(f"http://127.0.0.1:{HTTP_PORT}/mcp")
     ## `editor_reload_plugin` legitimately waits up to the server's 90 s
     ## reconnect budget while the editor finishes its scan and re-registers.
     async with Client(transport, timeout=120, init_timeout=30) as client:
@@ -395,11 +384,7 @@ def run_compatible_reload(
     capability_dir: Path,
     version: str,
 ) -> int:
-    http_capability = secrets.token_urlsafe(32)
-    websocket = secrets.token_hex(32)
     environment = editor_environment(capability_dir)
-    environment["GODOT_AI_HTTP_CAPABILITY"] = http_capability
-    environment["GODOT_AI_WS_TOKEN"] = websocket
     server_log = (log_dir / "stale-compatible-external-server.log").open("wb")
     server = subprocess.Popen(
         [
@@ -420,22 +405,22 @@ def run_compatible_reload(
     editor = None
     editor_output = None
     try:
-        wait_for_status(http_capability, version, server)
+        wait_for_status(version, server)
         editor, editor_output = start_editor(
             godot,
             project,
             log_dir / "godot-stale-compatible-reload-smoke.log",
             environment,
         )
-        reload_result, state = asyncio.run(reload_and_probe(http_capability))
+        reload_result, state = asyncio.run(reload_and_probe())
         if reload_result.get("status") != "reloaded":
             raise SmokeError(f"reload failed: {reload_result}")
         if not state.get("godot_version"):
             raise SmokeError(f"replacement editor did not answer: {state}")
         if server.poll() is not None:
             raise SmokeError("adopted external server was killed during reload")
-        wait_for_status(http_capability, version, server)
-        print("PASS: capability-pair external adoption survived plugin reload")
+        wait_for_status(version, server)
+        print("PASS: external server adoption survived plugin reload")
         return 0
     finally:
         terminate(editor)

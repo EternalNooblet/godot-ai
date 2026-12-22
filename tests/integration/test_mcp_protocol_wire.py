@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 import socket
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -17,7 +16,6 @@ from fastmcp.client.transports import StreamableHttpTransport
 
 from godot_ai.asgi import hardened_uvicorn_config
 from godot_ai.server import GodotAIFastMCP
-from godot_ai.transport.capability import LaunchCapabilities
 
 
 class DelayedBody(httpx.AsyncByteStream):
@@ -31,9 +29,7 @@ class DelayedBody(httpx.AsyncByteStream):
 
 @asynccontextmanager
 async def wire_endpoint():
-    token = secrets.token_hex(32)
     mcp = GodotAIFastMCP("wire-protocol-regression")
-    mcp._transport_capabilities = LaunchCapabilities(token, secrets.token_hex(32))
     reads = []
 
     @mcp.tool
@@ -42,15 +38,15 @@ async def wire_endpoint():
         return {"value": "read-once"}
 
     app = mcp.http_app(json_response=True)
-    bounded = app.app.app
+    bounded = app
     with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("0.0.0.0", 0))
         listener.listen(64)
         port = listener.getsockname()[1]
         server = uvicorn.Server(
             uvicorn.Config(
                 app,
-                host="127.0.0.1",
+                host="0.0.0.0",
                 port=port,
                 log_level="warning",
                 **hardened_uvicorn_config(access_log=False),
@@ -64,7 +60,7 @@ async def wire_endpoint():
                         await task
                         raise AssertionError("server exited before readiness")
                     await asyncio.sleep(0.01)
-            yield f"http://127.0.0.1:{port}/mcp", token, bounded, reads
+            yield f"http://127.0.0.1:{port}/mcp", bounded, reads
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 10)
@@ -72,14 +68,13 @@ async def wire_endpoint():
 
 @pytest.mark.parametrize("delay", [0, 0.001, 0.01])
 async def test_delayed_discovery_receives_complete_rejection(delay):
-    async with wire_endpoint() as (url, token, bounded, reads):
+    async with wire_endpoint() as (url, bounded, reads):
         body = b'{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}'
         async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
             response = await client.post(
                 url,
                 content=DelayedBody(body, delay),
                 headers={
-                    "authorization": f"Bearer {token}",
                     "mcp-protocol-version": "2026-07-28",
                     "content-type": "application/json",
                     "accept": "application/json, text/event-stream",
@@ -108,7 +103,7 @@ async def test_delayed_discovery_client_initializes_and_reads_once(delay):
         if method == "server/discover":
             request.stream = DelayedBody(body, delay)
 
-    async with wire_endpoint() as (url, token, bounded, reads):
+    async with wire_endpoint() as (url, bounded, reads):
 
         def factory(**kwargs):
             return httpx.AsyncClient(
@@ -119,7 +114,6 @@ async def test_delayed_discovery_client_initializes_and_reads_once(delay):
 
         transport = StreamableHttpTransport(
             url,
-            headers={"authorization": f"Bearer {token}"},
             httpx_client_factory=factory,
         )
         async with asyncio.timeout(15):

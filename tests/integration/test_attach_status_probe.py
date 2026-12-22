@@ -1,4 +1,4 @@
-"""Exercise the authenticated loopback probe through a real HTTP client."""
+"""Exercise the open loopback discovery probe through a real HTTP client."""
 
 import asyncio
 import contextlib
@@ -10,7 +10,6 @@ import pytest
 from godot_ai import __version__
 from godot_ai.attach.ensure import AttachStartupError, probe_backend
 from godot_ai.protocol.attach import ATTACH_PROTOCOL_VERSION
-from godot_ai.transport import status_proof
 from godot_ai.transport.capability import generate_capabilities, write_capabilities
 from tests.conftest import isolate_capability_directory
 
@@ -48,11 +47,8 @@ async def test_loopback_probe_needs_no_ca_bundle(tmp_path, monkeypatch, reply: s
                     "Content-Length: 0\r\n\r\n"
                 ).encode())
             else:
-                challenge = _request_headers(requests[-1])[status_proof.CHALLENGE_HEADER]
-                proof = status_proof.response_proof(capabilities.http, challenge, body)
                 writer.write((
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                    f"{status_proof.RESPONSE_PROOF_HEADER}: {proof}\r\n"
                     f"Content-Length: {len(body)}\r\n\r\n"
                 ).encode() + (b"" if reply == "drip" else body))
             await writer.drain()
@@ -109,9 +105,7 @@ async def test_loopback_probe_needs_no_ca_bundle(tmp_path, monkeypatch, reply: s
     assert len(requests) == 1
     assert requests[0].startswith(b"GET /godot-ai/status HTTP/1.1\r\n")
     headers = _request_headers(requests[0])
-    ## #1339: whoever answers the port sees a proof, never the capability.
+    assert "authorization" not in headers
+    assert "x-godot-ai-status-challenge" not in headers
+    assert "x-godot-ai-status-proof" not in headers
     assert capabilities.http.encode() not in requests[0]
-    assert headers["authorization"] == (
-        f"{status_proof.AUTH_SCHEME} "
-        f"{status_proof.request_proof(capabilities.http, headers[status_proof.CHALLENGE_HEADER])}"
-    )

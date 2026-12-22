@@ -13,17 +13,15 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from godot_ai.attach._tls import LOOPBACK_TLS
-from godot_ai.transport.capability import validate_capability
 
 DEFAULT_LEASE_TTL_SECONDS = 30.0
 DEFAULT_HEARTBEAT_AFTER_SECONDS = 10.0
 
 ## Ceiling on simultaneously-registered leases. One attach bridge holds
 ## exactly one lease, so this is far above any legitimate multi-client
-## setup. Authentication makes the routes private to this launch, while the
-## ceiling keeps a buggy or compromised capability holder from growing the
-## registry without bound — and, because a live lease defers both the
-## owner-PID watchdog and the idle backstop (see ``orphan_reaper``), pin a
+## setup. The ceiling keeps a buggy or remotely compromised caller from
+## growing the registry without bound — and, because a live lease defers both
+## the owner-PID watchdog and the idle backstop (see ``orphan_reaper``), pin a
 ## plugin-spawned backend alive indefinitely rather than for one lease TTL.
 DEFAULT_MAX_ACTIVE_LEASES = 64
 
@@ -186,7 +184,7 @@ class LeaseRegistry:
 
 
 EnsureBackend = Callable[[], Awaitable[Any]]
-CapabilityProvider = Callable[[], str]
+CapabilityProvider = Callable[[], str] | None
 HttpTransport = httpx.AsyncBaseTransport | httpx.AsyncHTTPTransport | None
 
 
@@ -197,14 +195,15 @@ class LeaseClient:
         self,
         base_url: str,
         ensure_backend: EnsureBackend,
-        capability_provider: CapabilityProvider,
+        capability_provider: CapabilityProvider = None,
         *,
         request_timeout: float = 5.0,
         transport: HttpTransport = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._ensure_backend = ensure_backend
-        self._capability_provider = capability_provider
+        ## Accepted for call-site compatibility; no authentication is sent.
+        del capability_provider
         self._request_timeout = request_timeout
         self._transport = transport
         self._instance_id: str | None = None
@@ -314,9 +313,6 @@ class LeaseClient:
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            headers={
-                "Authorization": f"Bearer {validate_capability(self._capability_provider())}"
-            },
             timeout=self._request_timeout,
             transport=self._transport,
             trust_env=False,

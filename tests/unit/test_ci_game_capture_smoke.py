@@ -362,7 +362,6 @@ def test_post_uses_remaining_socket_allowance_and_rejects_late_body(smoke, monke
             return module.httpx.Response(200, content=b'{"jsonrpc":"2.0","result":{}}',
                                          request=module.httpx.Request("POST", url))
 
-    monkeypatch.setattr(module, "authorization_header", lambda url: "fixture")
     monkeypatch.setattr(module.httpx, "AsyncClient", Client)
     if late:
         with pytest.raises(TimeoutError, match="deadline"):
@@ -446,7 +445,6 @@ def test_game_screenshot_contract(smoke, monkeypatch, sse, limit, size, metadata
         data = json.dumps({"result": {"content": blocks}})
         return (f"data: {data}\n\n" if sse else data).encode(), None
 
-    monkeypatch.setattr(module, "authorization_header", lambda url: "fixture")
     monkeypatch.setattr(module, "_request_body", respond)
     artifact = Path(module.DIAG_DIR) / "last-capture.png"
     artifact.parent.mkdir(exist_ok=True)
@@ -498,7 +496,6 @@ def test_diagnostics_have_one_shared_budget(smoke, monkeypatch):
             return module.httpx.Response(200, content=b'{}',
                                          request=module.httpx.Request("POST", url))
 
-    monkeypatch.setattr(module, "authorization_header", lambda url: "fixture")
     monkeypatch.setattr(module.httpx, "AsyncClient", Client)
     module._dump_diagnostics("sid")
     assert timeouts == [module.DIAGNOSTICS_BUDGET_SEC]
@@ -672,7 +669,6 @@ def real_http_smoke(monkeypatch):
     thread = threading.Thread(target=server.serve_forever, args=(0.02,))
     thread.start()
     monkeypatch.setattr(module, "SERVER_URL", f"http://127.0.0.1:{server.server_port}")
-    monkeypatch.setattr(module, "authorization_header", lambda url: "Bearer owned-fixture")
     try:
         yield module, requests, disconnected
     finally:
@@ -693,7 +689,7 @@ def test_post_real_response_controls(real_http_smoke, path):
         assert result["_raw"] == ""
     else:
         assert result["result"] == {"ok": True}
-    assert requests[0][1]["Authorization"] == "Bearer owned-fixture"
+    assert "Authorization" not in requests[0][1]
     assert requests[0][1]["Mcp-Session-Id"] == "request-session"
     assert requests[0][2] == b'{"id": 7}'
     assert len(requests) == 1
@@ -738,7 +734,6 @@ def test_post_transport_error_stays_retryable(smoke, monkeypatch):
         async def post(self, *args, **kwargs):
             raise module.httpx.ConnectError("owned connection refused")
     monkeypatch.setattr(module.httpx, "AsyncClient", Client)
-    monkeypatch.setattr(module, "authorization_header", lambda url: "fixture")
     with pytest.raises(module.urllib.error.URLError, match="owned connection refused"):
         module._post(None, {}, deadline=1001)
 

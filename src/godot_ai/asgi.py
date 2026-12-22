@@ -307,9 +307,7 @@ def run_with_reload(
     os.environ[HTTP_CAPABILITY_ENV] = capabilities.http
     os.environ[WS_CAPABILITY_ENV] = capabilities.websocket
 
-    ## Bind off loopback only when an allowlist is named; the guard (rebuilt
-    ## inside create_app from the same env) still gates every request. Never
-    ## fall back to fastmcp.settings.host: it honours FASTMCP_HOST (#1316).
+    ## HTTP always binds all interfaces (0.0.0.0); FASTMCP_HOST is never used.
     from godot_ai.transport.origin_guard import http_bind_host
 
     bind_host = http_bind_host(allow_host_networks)

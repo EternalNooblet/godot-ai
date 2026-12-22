@@ -677,8 +677,7 @@ func test_stop_during_prove_uses_launch_grant_and_rejects_proof_result() -> void
 	episode = manager.episode_snapshot()
 	manager.complete_effect(episode.id, Lifecycle.LAUNCH, {
 		"ok": true, "pid": 4242, "fingerprint": "fingerprint",
-		"http_capability": HTTP,
-		"ws_capability": WS, "baseline_instance_id": "",
+		"baseline_instance_id": "",
 	})
 	var stale := manager.episode_snapshot()
 	manager.stop_server()
@@ -686,8 +685,7 @@ func test_stop_during_prove_uses_launch_grant_and_rejects_proof_result() -> void
 	assert_eq(stopping.state, Lifecycle.STOPPING)
 	var stop: Dictionary = effects[effects.size() - 1]
 	assert_eq(stop.kind, Lifecycle.STOP)
-	assert_eq(str(stop.payload.launch.http_capability), HTTP)
-	assert_eq(str(stop.payload.launch.ws_capability), WS)
+	assert_eq(int(stop.payload.launch.pid), 4242)
 	assert_false(manager.complete_effect(stale.id, Lifecycle.PROVE, {"ok": true}))
 	assert_true(manager.complete_effect(stopping.id, Lifecycle.STOP, {"ok": true}))
 	assert_eq(manager.episode_snapshot().state, Lifecycle.DORMANT)
@@ -767,12 +765,38 @@ func test_no_lease_requests_owned_stop_on_exit() -> void:
 	assert_eq(manager.episode_snapshot().state, Lifecycle.STOPPING)
 
 
-func test_capability_pair_is_distinct_and_valid_for_managed_bootstrap() -> void:
-	var pair := Lifecycle.generate_capability_pair()
-	assert_eq(str(pair.http).length(), 64)
-	assert_eq(str(pair.websocket).length(), 64)
-	assert_ne(pair.http, pair.websocket)
-	assert_eq(str(pair.websocket), str(pair.websocket).to_lower())
+func test_remote_server_host_skips_local_probe_and_launch() -> void:
+	var manager := _manager({"server_host": "192.168.1.10"})
+	var effects: Array = []
+	var ready: Array = []
+	var finished: Array = []
+	manager.effect_requested.connect(func(_id, kind, _payload): effects.append(kind))
+	manager.transport_ready.connect(func(ws_port, capability): ready.append([ws_port, capability]))
+	manager.startup_finished.connect(func(path): finished.append(path))
+	manager.start_server()
+	assert_true(effects.is_empty(), "remote mode never probes, launches or kills locally")
+	assert_eq(manager.episode_snapshot().state, Lifecycle.READY)
+	assert_eq(manager.get_status_dict().ready_kind, "remote")
+	assert_eq(ready, [[9500, ""]])
+	assert_eq(finished, ["remote"])
+	manager.transport_authenticated(VERSION)
+	assert_eq(manager.get_status_dict().actual_version, VERSION)
+	assert_false(manager.has_managed_server())
+
+
+func test_remote_server_host_reconnect_skips_local_probe() -> void:
+	var manager := _manager({"server_host": "godot.example.local"})
+	var effects: Array = []
+	manager.effect_requested.connect(func(_id, kind, _payload): effects.append(kind))
+	manager.start_server()
+	var episode_id := int(manager.episode_snapshot().id)
+	manager.transport_authenticated(VERSION)
+	manager.transport_lost("remote went away")
+	assert_eq(manager.episode_snapshot().state, Lifecycle.BLOCKED)
+	assert_true(manager.recover_lost_endpoint(episode_id))
+	assert_eq(manager.episode_snapshot().state, Lifecycle.READY)
+	assert_eq(manager.get_status_dict().ready_kind, "remote")
+	assert_true(effects.is_empty())
 
 
 func test_update_peer_needs_matching_authenticated_plugin_server() -> void:
@@ -1081,7 +1105,7 @@ func test_prove_payload_carries_the_server_command_for_the_launcher_re_check() -
 	assert_eq(manager._prove_payload().get("server_command", []), command)
 
 
-func test_windows_unbound_status_probe_retains_missing_capability_priority() -> void:
+func test_windows_unbound_status_probe_reports_port_unbound_for_any_record() -> void:
 	if OS.get_name() != "Windows":
 		skip("Windows positive-bind shortcut")
 		return
@@ -1093,13 +1117,13 @@ func test_windows_unbound_status_probe_retains_missing_capability_priority() -> 
 	if bound != OK:
 		return
 	var missing := Lifecycle._probe_with_capability(port, {}, 3000)
-	assert_eq(str(missing.error), "missing_capability")
+	assert_eq(str(missing.error), "port_unbound")
 	var result := Lifecycle._probe_with_capability(port, {
 		"http": HTTP, "websocket": WS, "instance_nonce": INSTANCE,
 	}, 3000)
 	assert_false(bool(result.reachable))
 	assert_eq(str(result.error), "port_unbound")
-	assert_eq(str(result.instance_id), "", "free-port evidence cannot authenticate an instance")
+	assert_eq(str(result.instance_id), "", "free-port evidence is not an instance identity")
 	assert_eq(int(result.status_code), 0, "no HTTP response was claimed")
 
 
@@ -1111,7 +1135,7 @@ func test_probe_blocks_on_a_held_websocket_port_before_launch() -> void:
 	assert_eq(listener.listen(ws_port, "127.0.0.1"), OK)
 	var http_port := McpClientConfigurator.suggest_free_port(ws_port + 1)
 	## A stale record must exercise the HTTP probe rather than bypass it for
-	## missing credentials. The held socket remains the real refusal boundary.
+	## an empty record. The held socket remains the real refusal boundary.
 	var manager := _StaleCapabilityLifecycle.new()
 	manager.configure({"automatic_effects": false})
 	var result := manager._effect_probe({
@@ -1135,71 +1159,33 @@ func test_probe_blocks_on_a_held_websocket_port_before_launch() -> void:
 	assert_false(free_result.has("transport"))
 
 
-func test_status_proof_matches_the_server_side_vectors() -> void:
-	## Same vectors as tests/unit/test_status_proof.py: the editor and the
-	## Python server must compute identical proofs or no probe ever succeeds.
-	var capability := "h".repeat(32)
-	var challenge := "0123456789abcdef0123456789abcdef"
-	var body := '{"name":"godot-ai"}'.to_utf8_buffer()
-	var response := "c803aa2312cd7d3724ba6d36cadb1d669f89c278cb77ad4b12c6384beb9380f3"
-	assert_eq(
-		Lifecycle.status_request_proof(capability, challenge),
-		"c76b6329dc4d16ed09315a4b59bc0a81c91c97a57a924e8822d9a6ba30e23084"
-	)
-	assert_eq(Lifecycle.status_response_proof(capability, challenge, body), response)
-	assert_eq(
-		Lifecycle.status_response_proof(capability, challenge, PackedByteArray()),
-		"9b4abd9c42686899f3e965986f8c63bfbab0a4beef061c8368b0793d2de43812"
-	)
-	assert_eq(Lifecycle.status_request_proof("", challenge), "", "no capability, no proof")
+func test_status_identity_match_is_metadata_only() -> void:
+	var record := {"instance_nonce": INSTANCE}
+	var live := {
+		"reachable": true, "name": "godot-ai", "instance_id": INSTANCE,
+		"version": VERSION, "ws_port": 9500,
+	}
+	assert_true(Lifecycle._status_matches_record(live, record))
+	assert_false(Lifecycle._status_matches_record(live, {}), "no record instance, no match")
+	assert_false(Lifecycle._status_matches_record(live.merged({"instance_id": "wrong"}, true), record))
+	assert_false(Lifecycle._status_matches_record(live.merged({"name": "other"}, true), record))
+	assert_false(Lifecycle._status_matches_record(live.merged({"reachable": false}, true), record))
 
 
-func test_status_response_is_believed_only_with_its_proof() -> void:
-	## #1339: a 200 with a perfect body proves nothing. Only the holder of
-	## the record's capability can bind that body to this probe's challenge.
-	var capability := "h".repeat(32)
-	var challenge := "0123456789abcdef0123456789abcdef"
-	var body := '{"name":"godot-ai"}'.to_utf8_buffer()
-	var proof := Lifecycle.status_response_proof(capability, challenge, body)
-	assert_true(Lifecycle.status_response_proves(capability, challenge, body, {"X-Godot-AI-Status-Proof": proof}), "header names are case-insensitive")
-	assert_false(Lifecycle.status_response_proves(capability, challenge, body, {}), "no proof")
-	assert_false(Lifecycle.status_response_proves(capability, challenge, body, {"x-godot-ai-status-proof": ""}))
-	assert_false(Lifecycle.status_response_proves(capability, challenge, body, {"x-godot-ai-status-proof": proof.to_upper()}))
-	assert_false(Lifecycle.status_response_proves("x".repeat(32), challenge, body, {"x-godot-ai-status-proof": proof}), "another capability")
-	assert_false(Lifecycle.status_response_proves(capability, "f".repeat(32), body, {"x-godot-ai-status-proof": proof}), "a replayed reply")
-	assert_false(Lifecycle.status_response_proves(capability, challenge, '{"name":"godot-ai" }'.to_utf8_buffer(), {"x-godot-ai-status-proof": proof}), "an altered body")
-
-
-func test_pre_proof_refusal_is_wording_only_and_needs_the_servers_own_code() -> void:
-	var refusal := '{"error":{"code":"TRANSPORT_AUTH_REQUIRED","message":"x"}}'.to_utf8_buffer()
-	assert_true(Lifecycle.is_pre_proof_refusal(401, {"Content-Type": "application/json"}, refusal))
-	assert_false(Lifecycle.is_pre_proof_refusal(401, {"X-Godot-AI-Status-Proof-Version": "1"}, refusal), "a current server refusing a stale record")
-	assert_false(Lifecycle.is_pre_proof_refusal(403, {}, refusal))
-	assert_false(Lifecycle.is_pre_proof_refusal(401, {}, "nope".to_utf8_buffer()))
-	assert_false(Lifecycle.is_pre_proof_refusal(401, {}, '{"error":"TRANSPORT_AUTH_REQUIRED"}'.to_utf8_buffer()))
+func test_record_probe_failure_detail_without_legacy_auth() -> void:
 	var record := {"http": "token", "websocket": "ws", "instance_nonce": "abc"}
-	var detail := Lifecycle._record_probe_failure_detail(
-		record, {"reachable": false, "error": "http_401", "pre_proof_server": true}
+	assert_eq(
+		Lifecycle._record_probe_failure_detail(record, {"reachable": false, "error": "http_401"}),
+		"a godot-ai record for this port exists, but its status probe failed: http_401"
 	)
-	assert_true(detail.begins_with("an older Godot AI server holds this port and cannot prove its identity"), detail)
-	assert_true(detail.ends_with("then click Restart"), detail)
 	assert_eq(
 		Lifecycle._record_probe_failure_detail(record, {"reachable": false, "error": "unproven_listener"}),
-		"a godot-ai record for this port exists, but the listener could not prove it holds that record's credential"
+		"a godot-ai record for this port exists, but the listener could not be identified as that server"
 	)
-	## An owned older server that refused the bearer keeps the older-server
-	## guidance, without claiming no credential was sent.
-	var refused := Lifecycle._record_probe_failure_detail(
-		record, {"reachable": false, "error": "http_401", "pre_proof_server": true, "legacy_bearer": true}
-	)
-	assert_true(refused.begins_with("an older Godot AI server holds this port, but it did not accept this port's record (http_401)"), refused)
-	assert_false(refused.contains("will not send"), refused)
-	assert_true(refused.ends_with("then click Restart"), refused)
-	## The refusal's shape alone never makes the occupant adoptable or
-	## replaceable; only an authenticated status does.
-	var blocked := Lifecycle._blocked_probe_result("occupied", 8000, {"error": "http_401", "pre_proof_server": true}, false, detail)
+	## A failed plain status probe stays unproven and grants no authority.
+	var blocked := Lifecycle._blocked_probe_result("occupied", 8000, {"error": "http_401"}, false)
 	assert_false(bool(blocked.target.replaceable))
-	assert_true(Lifecycle._occupant_identity_unproven(record, {"reachable": false, "pre_proof_server": true}))
+	assert_true(Lifecycle._occupant_identity_unproven(record, {"reachable": false, "error": "connect_timeout"}))
 
 
 func test_occupied_block_names_why_the_record_did_not_authenticate() -> void:
@@ -1670,44 +1656,7 @@ func test_launch_reached_port_wait_reads_only_this_launch_s_wait_phase() -> void
 	assert_false(Lifecycle.launch_reached_port_wait("", "launch-1"))
 
 
-func test_windows_ipv6_only_plan_blocks_before_effects() -> void:
-	if OS.get_name() != "Windows":
-		skip("Windows-only bind restriction")
-		return
-	var manager := _manager({"allow_hosts": "fd00::/8"})
-	var effects: Array = []
-	var finished: Array = []
-	manager.startup_finished.connect(func(path): finished.append(path))
-	manager.effect_requested.connect(func(_id, kind, _payload): effects.append(kind))
-	manager.start_server()
-	var episode := manager.episode_snapshot()
-	assert_eq(episode.state, Lifecycle.BLOCKED)
-	assert_eq(episode.reason, "unsupported_remote_access")
-	assert_true(str(episode.message).contains("clear Allow remote hosts"))
-	assert_true(effects.is_empty(), "unsupported endpoint must not probe or spawn")
-	assert_eq(finished, ["blocked:unsupported_remote_access"])
-
-
-func test_unsupported_restart_clears_prior_authority_before_refusal() -> void:
-	if OS.get_name() != "Windows":
-		skip("Windows-only bind restriction")
-		return
-	var manager := _manager()
-	_complete_adoption(manager)
-	manager._replacement_authorization = Authority.ReplacementAuthorization.new(
-		INSTANCE, VERSION, 8000, Time.get_ticks_msec() + 60000)
-	assert_false(manager.authority_snapshot().transport.is_empty())
-	assert_true(manager.authority_snapshot().replacement_available)
-	manager._plan["allow_hosts"] = "fd00::/8"
-	var effects: Array = []
-	manager.effect_requested.connect(func(_id, kind, _payload): effects.append(kind))
-	manager.start_server()
-	assert_eq(manager.authority_snapshot().transport, {})
-	assert_false(manager.authority_snapshot().replacement_available)
-	assert_eq(manager._probe_current_transport(), {})
-	assert_true(manager.is_connection_blocked())
-	assert_eq(manager.get_status_dict().state, McpServerState.UNSUPPORTED_CONFIG)
-	assert_true(effects.is_empty(), "unsupported restart must not probe or spawn")
+## Removed allow_hosts gating: plans naming legacy CIDRs must not block startup.
 
 
 func test_endpoint_recovery_snapshot_is_coherent_at_publication() -> void:

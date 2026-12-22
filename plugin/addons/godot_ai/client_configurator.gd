@@ -53,6 +53,7 @@ const MAX_PORT := 65535
 ## takes one or two probes, so this only bounds the worst case.
 const SUGGEST_PORT_MAX_PROBES := 64
 const SETTING_WS_PORT := "godot_ai/ws_port"
+const SETTING_SERVER_HOST := "godot_ai/server_host"
 const SETTING_V4_ENDPOINT_PORTS := "godot_ai/v4_endpoint_ports"
 const SETTING_AUTO_REPAIR := "godot_ai/auto_reconfigure_clients"
 const SETTING_STARTUP_TRACE := "godot_ai/log_startup_timing"
@@ -237,7 +238,7 @@ static func ensure_settings_registered() -> void:
 	_register_bool_setting(es, SETTING_KEEP_SERVER_ON_EXIT, false)
 	_register_string_setting(es, McpSettings.SETTING_EXCLUDED_DOMAINS, "")
 	_register_bool_setting(es, McpSettings.SETTING_TELEMETRY_ENABLED, true)
-	_register_string_setting(es, McpSettings.SETTING_ALLOW_HOSTS, "")
+	_register_string_setting(es, McpSettings.SETTING_SERVER_HOST, "")
 	_register_client_scope_setting(es)
 	_register_string_setting(es, SETTING_EXTERNAL_CLIENT_CWD, "")
 
@@ -409,8 +410,8 @@ static func capture_endpoint_policy(resolved_ws_port: int = -1) -> Dictionary:
 	return {
 		"http_port": http_port(),
 		"ws_port": selected_ws_port,
+		"server_host": server_host(),
 		"excluded_domains": excluded_domains(),
-		"allow_hosts": allow_hosts(),
 		"keep_alive": keep_server_on_exit(),
 		"telemetry_enabled": McpSettings.telemetry_enabled(),
 	}
@@ -487,6 +488,13 @@ static func apply_endpoint_settings(changes: Dictionary) -> Dictionary:
 				):
 					return {"ok": false, "error": "WebSocket port is outside the supported range"}
 				normalized[SETTING_WS_PORT] = ws_port_value
+			"server_host":
+				if not (value is String):
+					return {"ok": false, "error": "server host must be text"}
+				var host := _normalize_server_host(value)
+				if host.contains(" ") or host.contains("\t") or host.contains("/"):
+					return {"ok": false, "error": "server host must be a hostname or IP address without a scheme or path"}
+				normalized[McpSettings.SETTING_SERVER_HOST] = host
 			"excluded_domains":
 				if not (value is String):
 					return {"ok": false, "error": "excluded domains must be text"}
@@ -499,13 +507,6 @@ static func apply_endpoint_settings(changes: Dictionary) -> Dictionary:
 				if not (value is bool):
 					return {"ok": false, "error": "telemetry preference must be boolean"}
 				normalized[McpSettings.SETTING_TELEMETRY_ENABLED] = value
-			"allow_hosts":
-				if not (value is String):
-					return {"ok": false, "error": "allow-host policy must be text"}
-				var allowed := McpAllowHosts.normalize(value)
-				if not McpAllowHosts.invalid_tokens(allowed).is_empty():
-					return {"ok": false, "error": "allow-host policy is invalid"}
-				normalized[McpSettings.SETTING_ALLOW_HOSTS] = allowed
 			_:
 				return {"ok": false, "error": "unknown endpoint setting: %s" % key}
 	var next_http := int(normalized.get(McpSettings.SETTING_HTTP_PORT, http_port()))
@@ -575,17 +576,32 @@ static func _project_roots_from_context(context: Dictionary) -> PackedStringArra
 	return roots if roots is PackedStringArray else PackedStringArray()
 
 
-## Read the `godot_ai/allow_remote_hosts` EditorSetting as a canonicalized
-## comma-separated list of CIDRs / bare IPs (#507). Returns "" when the
-## setting is missing or empty — callers skip appending `--allow-host` in
-## that case so spawns stay byte-for-byte identical to the loopback-only
-## default (and compatible with pre-#421 servers). Mirrors
-## `excluded_domains()` above.
-static func allow_hosts() -> String:
+## Remote server host for this editor to connect to. Empty means the local
+## auto-spawn flow (127.0.0.1). Legacy allow_remote_hosts is ignored.
+static func server_host() -> String:
 	var es := EditorInterface.get_editor_settings()
-	if es == null or not es.has_setting(McpSettings.SETTING_ALLOW_HOSTS):
+	if es == null or not es.has_setting(McpSettings.SETTING_SERVER_HOST):
 		return ""
-	return McpAllowHosts.normalize(str(es.get_setting(McpSettings.SETTING_ALLOW_HOSTS)))
+	return _normalize_server_host(es.get_setting(McpSettings.SETTING_SERVER_HOST))
+
+
+static func _normalize_server_host(value: Variant) -> String:
+	return str(value).strip_edges() if value is String else ""
+
+
+## True when the host names a machine other than this one (loopback aliases
+## and an empty/default host keep the local flow).
+static func is_remote_server_host(host: String) -> bool:
+	var normalized := host.strip_edges().trim_prefix("[").trim_suffix("]").to_lower()
+	if normalized.is_empty():
+		return false
+	return normalized not in ["127.0.0.1", "localhost", "::1"]
+
+
+## Deprecated compatibility surface: allow-host gating was removed. Remote
+## access is always on, so this always returns "".
+static func allow_hosts() -> String:
+	return ""
 
 
 ## Suggest a port the caller can actually switch to. Walks
@@ -1116,9 +1132,9 @@ static func _config_write_error(client: Client, action: String) -> String:
 
 
 ## Why Configure must not write an attach entry although the client's file is
-## writable: this editor's Flatpak sandbox keeps Godot AI's credentials where
-## the bridge that entry launches does not look. A missing entry is better
-## than one known to be broken. Remove is not held to it.
+## writable: this editor's Flatpak sandbox keeps Godot AI's connection records
+## where the bridge that entry launches does not look. A missing entry is
+## better than one known to be broken. Remove is not held to it.
 static func _credentials_error(client: Client) -> String:
 	if client.command_shape == Client.CommandShape.NONE:
 		return ""
@@ -1126,7 +1142,7 @@ static func _credentials_error(client: Client) -> String:
 		return ""
 	var app_id := McpPathTemplate.flatpak_app_id()
 	return (
-		"Godot runs in a Flatpak sandbox that keeps Godot AI's credentials to "
+		"Godot runs in a Flatpak sandbox that keeps Godot AI's connection records to "
 		+ "itself, so the bridge %s starts could not connect and nothing was "
 		+ "changed. Run `flatpak override --user "
 		+ "--filesystem=xdg-config/godot-ai:create %s`, restart Godot, and try "
@@ -1497,13 +1513,6 @@ static func manual_command(id: String) -> String:
 			"\n\nA Flatpak build keeps this file at %s instead. Godot's own Flatpak "
 			+ "sandbox cannot see it, so edit that one if it is the build you use."
 		) % " or ".join(hidden_paths)
-	## #507: when the allow-host opt-in names a non-loopback range, also
-	## surface the LAN URL so the user can copy-paste the right address into
-	## a remote agent. Informational only — configure/remove still WRITE the
-	## loopback URL above; nothing about the config-file contract changes.
-	var note := McpAllowHosts.lan_url_note(allow_hosts(), IP.get_local_addresses(), http_port())
-	if not note.is_empty():
-		cmd += "\n\n" + note
 	return cmd
 
 

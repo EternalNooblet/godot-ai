@@ -22,7 +22,6 @@ from godot_ai.attach.lease import (
 from godot_ai.protocol.attach import SERVER_INSTANCE_ID, tool_catalog_hash
 from tests.conftest import (
     LOOPBACK_TEST_CLIENT,
-    TEST_HTTP_AUTH_HEADERS,
     TEST_HTTP_CAPABILITY,
 )
 from tests.conftest import (
@@ -89,13 +88,12 @@ def test_registry_register_heartbeat_release_and_expiry() -> None:
 
 
 def test_registry_caps_concurrent_leases() -> None:
-    """An unauthenticated local peer must not be able to grow the registry.
+    """A remote peer must not be able to grow the registry without bound.
 
-    The lease routes are loopback-guarded but not authenticated, and the
-    ``instance_id`` they need is published by ``/godot-ai/status``. Without a
-    ceiling a local process could both exhaust memory and — because a live
-    lease defers the owner-PID watchdog and the idle backstop — pin a
-    plugin-spawned backend alive indefinitely.
+    The lease routes are open, and the ``instance_id`` they need is published
+    by ``/godot-ai/status``. Without a ceiling a caller could both exhaust
+    memory and — because a live lease defers the owner-PID watchdog and the
+    idle backstop — pin a plugin-spawned backend alive indefinitely.
     """
     clock = FakeClock()
     registry = LeaseRegistry(
@@ -302,7 +300,6 @@ def test_lease_routes_are_instance_bound() -> None:
         server.http_app(transport="streamable-http"),
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     wrong = client.post(
@@ -349,10 +346,9 @@ def test_lease_register_route_refuses_past_the_cap() -> None:
         app,
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
-    ## The instance_id an attacker needs is handed out unauthenticated.
+    ## The instance_id an attacker needs is handed out without authentication.
     status = client.get("/godot-ai/status").json()
     assert status["instance_id"] == SERVER_INSTANCE_ID
 
@@ -389,7 +385,6 @@ def test_lease_routes_validate_bodies_and_release_errors() -> None:
         server.http_app(transport="streamable-http"),
         base_url="http://127.0.0.1",
         client=LOOPBACK_TEST_CLIENT,
-        headers=TEST_HTTP_AUTH_HEADERS,
     )
 
     invalid_json = client.post(
@@ -435,18 +430,21 @@ def test_lease_routes_validate_bodies_and_release_errors() -> None:
     assert missing_lease.json()["error"]["code"] == "LEASE_NOT_FOUND"
 
 
-def test_lease_routes_are_behind_loopback_guard() -> None:
+def test_lease_routes_are_open_to_any_host() -> None:
     server = create_server(ws_port=9559)
-    ## Loopback peer, so the 403 comes from the non-loopback Host
-    ## ("testserver"), not from the peer gate.
-    client = TestClient(server.http_app(transport="streamable-http"), client=LOOPBACK_TEST_CLIENT)
+    ## The default TestClient host ("testserver") is no longer blocked.
+    client = TestClient(
+        server.http_app(transport="streamable-http"),
+        client=("203.0.113.5", 51234),
+    )
 
     response = client.post(
         "/godot-ai/lease/register",
         json={"instance_id": SERVER_INSTANCE_ID},
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 200
+    assert response.json()["instance_id"] == SERVER_INSTANCE_ID
 
 
 def test_catalog_hash_is_stable_and_tracks_exclusions() -> None:
@@ -514,12 +512,11 @@ async def test_lease_client_reregisters_after_backend_instance_change() -> None:
         await lease.close()
 
 
-async def test_lease_client_reads_rotated_capability_for_each_request() -> None:
-    current = [TEST_HTTP_CAPABILITY]
-    seen: list[str] = []
+async def test_lease_client_sends_no_authorization_header() -> None:
+    seen: list[str | None] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers["authorization"])
+        seen.append(request.headers.get("authorization"))
         return httpx.Response(
             200,
             json={
@@ -537,17 +534,15 @@ async def test_lease_client_reads_rotated_capability_for_each_request() -> None:
     lease = LeaseClient(
         "http://127.0.0.1:8000",
         ensure_backend,
-        lambda: current[0],
+        lambda: TEST_HTTP_CAPABILITY,
         transport=httpx.MockTransport(handler),
     )
     await lease._register("instance-a")
-    current[0] = "r" * 32
     await lease._heartbeat_once()
+    await lease.close()
 
-    assert seen == [
-        f"Bearer {TEST_HTTP_CAPABILITY}",
-        f"Bearer {'r' * 32}",
-    ]
+    assert seen
+    assert all(value is None for value in seen)
 
 
 async def test_lease_start_recovers_registration_race_and_sync_is_idempotent() -> None:

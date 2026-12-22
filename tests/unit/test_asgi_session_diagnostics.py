@@ -5,8 +5,7 @@ import json
 import pytest
 
 from godot_ai.asgi import STALE_MCP_SESSION_MESSAGE, StaleMcpSessionDiagnosticMiddleware
-from godot_ai.transport.origin_guard import LocalhostOnlyHTTPMiddleware
-from godot_ai.transport.security import BoundedHTTPMiddleware, CapabilityAuthMiddleware
+from godot_ai.transport.security import BoundedHTTPMiddleware
 from tests.conftest import create_test_server as create_server
 
 
@@ -408,13 +407,10 @@ def test_create_server_wraps_streamable_http_app_with_stale_session_diagnostic()
 
     app = server.http_app(transport="streamable-http")
 
-    ## Outermost wrap is the loopback origin guard (audit-v2 #1, #345);
-    ## Capability authentication and finite-work limits wrap the transport
-    ## before stale-session response rewriting.
-    assert isinstance(app, LocalhostOnlyHTTPMiddleware)
-    assert isinstance(app.app, CapabilityAuthMiddleware)
-    assert isinstance(app.app.app, BoundedHTTPMiddleware)
-    assert isinstance(app.app.app.app, StaleMcpSessionDiagnosticMiddleware)
+    ## Finite-work limits wrap the transport before stale-session diagnostics.
+    ## There is no auth or Host/Origin guard wrapper.
+    assert isinstance(app, BoundedHTTPMiddleware)
+    assert isinstance(app.app, StaleMcpSessionDiagnosticMiddleware)
 
 
 def test_create_server_does_not_wrap_sse_app_with_stale_session_diagnostic():
@@ -422,13 +418,10 @@ def test_create_server_does_not_wrap_sse_app_with_stale_session_diagnostic():
 
     app = server.http_app(transport="sse")
 
-    ## ``sse`` skips ``StaleMcpSessionDiagnosticMiddleware`` (the SDK's
-    ## stale-session error is streamable-http only) but the loopback
-    ## origin guard still wraps every HTTP transport uniformly.
-    assert isinstance(app, LocalhostOnlyHTTPMiddleware)
-    assert isinstance(app.app, CapabilityAuthMiddleware)
-    assert isinstance(app.app.app, BoundedHTTPMiddleware)
-    assert not isinstance(app.app.app.app, StaleMcpSessionDiagnosticMiddleware)
+    ## ``sse`` skips stale-session ordering but still keeps the bounded
+    ## middleware; there is no auth or Host/Origin guard wrapper.
+    assert isinstance(app, BoundedHTTPMiddleware)
+    assert not isinstance(app.app, StaleMcpSessionDiagnosticMiddleware)
 
 
 def test_stale_mcp_session_diagnostic_preserves_fastmcp_app_state():
@@ -437,4 +430,4 @@ def test_stale_mcp_session_diagnostic_preserves_fastmcp_app_state():
     app = server.http_app(transport="streamable-http")
 
     ## Every boundary layer exposes ``state`` via ``__getattr__`` passthrough.
-    assert app.state is app.app.app.app.app.state
+    assert app.state is app.app.app.state

@@ -24,7 +24,6 @@ from godot_ai.attach.ensure import AttachStartupError, BackendStatus
 from godot_ai.fastmcp_compat import ToolResult
 from godot_ai.middleware.godot_command_error import GodotCommandErrorToolResult
 from godot_ai.protocol.errors import ErrorCode
-from godot_ai.transport.capability import validate_capability
 
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_WRITE_TIMEOUT_SECONDS = 30.0
@@ -36,7 +35,7 @@ DEFAULT_MONITOR_FAILURE_THRESHOLD = 3
 
 EnsureReady = Callable[[], Awaitable[BackendStatus]]
 ObserveBackend = Callable[[], Awaitable[BackendStatus | None]]
-CapabilityProvider = Callable[[], str]
+CapabilityProvider = Callable[[], str] | None
 
 
 class _BackendChanged(RuntimeError):
@@ -181,7 +180,7 @@ class AttachProxyProvider(ProxyProvider):
 
 
 def _http_client_factory(
-    capability_provider: CapabilityProvider,
+    capability_provider: CapabilityProvider = None,
     headers: dict[str, str] | None = None,
     auth: httpx.Auth | None = None,
     follow_redirects: bool = False,
@@ -192,9 +191,11 @@ def _http_client_factory(
     Connect/write/pool phases remain bounded. The read phase is deliberately
     unbounded because the backend owns tool budgets (``test_run`` is 300s) and
     a bridge-side deadline could turn a completed mutation into an ambiguous
-    timeout at exactly the server budget boundary.
+    timeout at exactly the server budget boundary. No authentication header is
+    sent; ``capability_provider`` is accepted for call-site compatibility only.
     """
 
+    del capability_provider
     timeout = httpx.Timeout(
         connect=DEFAULT_CONNECT_TIMEOUT_SECONDS,
         read=None,
@@ -204,11 +205,10 @@ def _http_client_factory(
     request_headers = {
         key: value for key, value in (headers or {}).items() if key.lower() != "authorization"
     }
-    request_headers["Authorization"] = f"Bearer {validate_capability(capability_provider())}"
     return httpx.AsyncClient(
         headers=request_headers,
         auth=auth,
-        # A redirect can move the capability or repeat an already dispatched mutation.
+        # A redirect can repeat an already dispatched mutation; never follow one.
         follow_redirects=False,
         timeout=timeout,
         transport=RecordingAsyncHTTPTransport(verify=LOOPBACK_TLS),
@@ -542,9 +542,9 @@ def create_attach_proxy(
     mcp_url: str,
     ensure_ready: EnsureReady,
     observe_backend: ObserveBackend,
-    capability_provider: CapabilityProvider,
+    capability_provider: CapabilityProvider = None,
 ) -> FastMCP[Any]:
-    """Create a stdio-facing proxy using fresh downstream sessions per request."""
+    """Create a stdio-facing open proxy using fresh downstream sessions."""
 
     def backend_client() -> Client[Any]:
         transport = StreamableHttpTransport(

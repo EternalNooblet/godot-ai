@@ -13,8 +13,12 @@ const SETTING_HTTP_PORT := "godot_ai/http_port"
 ## Comma-separated list of tool domains excluded from the server at spawn time.
 const SETTING_EXCLUDED_DOMAINS := "godot_ai/excluded_domains"
 const SETTING_TELEMETRY_ENABLED := "godot_ai/telemetry_enabled"
-## Comma-separated CIDRs / bare IPs passed to the server as `--allow-host`
-## at spawn time (#507, server core #421). Empty means loopback-only.
+## Remote Godot AI server host for this editor to connect to. Empty (the
+## default) keeps the local auto-spawn flow and dials 127.0.0.1; a non-local
+## host connects directly to that server instead of spawning a local one.
+const SETTING_SERVER_HOST := "godot_ai/server_host"
+## Deprecated legacy allow-host setting, retained only so old editor settings
+## load without errors. Remote access is always enabled and never gated.
 const SETTING_ALLOW_HOSTS := "godot_ai/allow_remote_hosts"
 ## Developer mode (dock toggle). It also decides MCP request logging: the
 ## dock's log panel and the per-request lines in the Godot console.

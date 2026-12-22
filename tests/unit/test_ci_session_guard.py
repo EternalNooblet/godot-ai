@@ -316,8 +316,10 @@ def test_reload_runner_handles_plugin_managed_transport_rotation() -> None:
     assert "readonly MCP_CALL_TIMEOUT_SECONDS=90" in source
     assert '--max-time "$MCP_CALL_TIMEOUT_SECONDS"' in source
     assert "timeout-minutes: 5" in reload_step
-    assert '[ "$HTTP_AUTH_CAPABILITY" != "$old_capability" ]' in managed_reconnect
-    assert "refresh_http_headers" in managed_reconnect
+    assert "ci_load_http_discovery" in managed_reconnect
+    assert '[ "$HTTP_DISCOVERY_INSTANCE" != "$old_instance" ]' in managed_reconnect
+    assert "HTTP_AUTH_CAPABILITY" not in managed_reconnect
+    assert "refresh_http_headers" not in managed_reconnect
     assert "initialize_mcp_session" in managed_reconnect
     assert "mcp_call session_manage" in managed_reconnect
     assert "ci_project_for_session" in source
@@ -327,8 +329,11 @@ def test_reload_runner_handles_plugin_managed_transport_rotation() -> None:
     )
 
 
-def test_ci_auth_helper_exposes_capability_for_rotation_without_logging_it() -> None:
+def test_ci_discovery_helper_exposes_instance_without_credentials() -> None:
     source = (ROOT / "script" / "_ci_env.sh").read_text(encoding="utf-8")
 
-    assert 'HTTP_AUTH_CAPABILITY="$capability"' in source
-    assert 'HTTP_AUTH_HEADERS=(-H "Authorization: Bearer $capability")' in source
+    assert "from _transport_auth import discovery_instance" in source
+    assert 'HTTP_DISCOVERY_INSTANCE="$instance"' in source
+    assert "HTTP_AUTH_CAPABILITY" not in source
+    assert "Authorization" not in source
+    assert "Bearer" not in source

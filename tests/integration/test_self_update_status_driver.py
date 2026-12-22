@@ -39,7 +39,7 @@ def test_status_driver_quietly_rejects_interrupted_and_invalid_responses(tmp_pat
                     return
                 request += chunk
             index = len(observed)
-            observed.append(b"Authorization: Bearer fixture-status-auth" in request)
+            observed.append(b"Authorization:" in request)
             body = responses[index]
             size = len(body) + 10 if index == 2 else len(body)
             self.request.sendall(
@@ -102,7 +102,7 @@ def test_status_driver_quietly_rejects_interrupted_and_invalid_responses(tmp_pat
             assert result.returncode == 0, output
             assert "ERROR" not in output, output
             assert "STATUS_DRIVER_SOCKET_CASES_PASSED" in output
-            assert observed == [True] * len(responses)
+            assert observed == [False] * len(responses)
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -127,7 +127,7 @@ def test_status_driver_requires_complete_explicit_framing(tmp_path, framing):
                 if not part:
                     return
                 request += part
-            observed.append(b"Authorization: Bearer framing-auth" in request)
+            observed.append(b"Authorization:" in request)
             self.request.sendall(response)
             time.sleep(0.05)
 
@@ -168,7 +168,7 @@ def test_status_driver_requires_complete_explicit_framing(tmp_path, framing):
                 assert errors == ["ERROR: HTTP Chunk len not in hex!!"], output
             else:
                 assert "ERROR" not in output, output
-            assert observed == [True]
+            assert observed == [False]
         finally:
             server.shutdown()
             thread.join(timeout=5)

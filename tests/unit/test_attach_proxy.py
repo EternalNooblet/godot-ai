@@ -374,21 +374,23 @@ async def test_downstream_http_client_has_no_read_deadline() -> None:
         assert client.timeout.read is None
         assert client.timeout.write == 30.0
         assert client.timeout.pool == 5.0
+        assert "authorization" not in client.headers
     finally:
         await client.aclose()
 
 
-async def test_downstream_http_client_reads_capability_for_each_new_client() -> None:
+async def test_downstream_http_client_never_sends_authorization() -> None:
     current = [TEST_HTTP_CAPABILITY]
     first = _http_client_factory(
         lambda: current[0],
         headers={"authorization": "Bearer stale-secret"},
     )
     current[0] = "r" * 32
-    second = _http_client_factory(lambda: current[0])
+    second = _http_client_factory(lambda: current[0], headers={"x-test": "kept"})
     try:
-        assert first.headers["authorization"] == f"Bearer {TEST_HTTP_CAPABILITY}"
-        assert second.headers["authorization"] == f"Bearer {'r' * 32}"
+        assert "authorization" not in first.headers
+        assert "authorization" not in second.headers
+        assert second.headers["x-test"] == "kept"
     finally:
         await first.aclose()
         await second.aclose()

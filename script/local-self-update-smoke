@@ -3003,10 +3003,7 @@ def fetch_status_payload(
             return None
         request = urllib.request.Request(
             status_url(http_port),
-            headers={
-                "Authorization": f"Bearer {record.http}",
-                "Accept-Encoding": "identity",
-            },
+            headers={"Accept-Encoding": "identity"},
         )
         with urllib.request.urlopen(request, timeout=timeout) as resp:
             if getattr(resp, "status", 200) != 200:
@@ -3032,7 +3029,11 @@ def fetch_status_payload(
         http.client.IncompleteRead,
     ):
         return None
-    if not isinstance(payload, dict) or payload.get("instance_id") != record.instance_nonce:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("name") != "godot-ai"
+        or payload.get("instance_id") != record.instance_nonce
+    ):
         return None
     return payload
 

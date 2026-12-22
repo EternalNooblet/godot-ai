@@ -194,7 +194,7 @@ def test_main_plumbs_pid_file_into_runtime_info(monkeypatch, tmp_path):
     assert captured["run_kwargs"] == {
         "transport": "streamable-http",
         ## #1316: host and transport settings are explicit, never FASTMCP_* env.
-        "host": "127.0.0.1",
+        "host": "0.0.0.0",
         "port": 8123,
         "path": "/mcp",
         "json_response": False,

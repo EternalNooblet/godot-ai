@@ -345,7 +345,7 @@ func _continue_enter_tree_after_update_barrier() -> void:
 	_connection.log_buffer = _log_buffer
 	_connection.surfaced_error_tracker = _surfaced_error_tracker
 	_connection.ws_port = _resolved_ws_port
-	_connection.auth_token = ""
+	_connection.server_host = str(_endpoint_policy.get("server_host", ""))
 	## Pause-depth restore boundary (#712): the dispatcher rebalances any
 	## pause_processing level a crashed handler leaked.
 	_dispatcher.pause_target = _connection
@@ -708,16 +708,20 @@ func _activate_startup_endpoints() -> void:
 	):
 		_present_endpoint_setup_failure("Choose distinct HTTP and WebSocket ports between %d and %d in Godot AI settings." % [ClientConfigurator.MIN_PORT, ClientConfigurator.MAX_PORT])
 		return
-	## Check before freezing the launch policy or rewriting any client pins.
-	if not _update_port_checked and _begin_update_port_check(resolved_policy):
+	var remote_host := str(resolved_policy.get("server_host", ""))
+	var remote_server := ClientConfigurator.is_remote_server_host(remote_host)
+	## Remote servers skip the local port probe/reservation and owned-port check.
+	if not remote_server and not _update_port_checked and _begin_update_port_check(resolved_policy):
 		return
-	var ws_started := _startup_trace_call_begin("resolve_ws_port")
-	var resolved_ws := _resolve_ws_port(configured_ws)
-	_startup_trace_call_end("resolve_ws_port", ws_started)
+	var resolved_ws := configured_ws
+	if not remote_server:
+		var ws_started := _startup_trace_call_begin("resolve_ws_port")
+		resolved_ws = _resolve_ws_port(configured_ws)
+		_startup_trace_call_end("resolve_ws_port", ws_started)
 	if (
 		resolved_ws < ClientConfigurator.MIN_PORT or resolved_ws > ClientConfigurator.MAX_PORT
 		or resolved_ws == http_port
-		or (bool(override.present) and resolved_ws != configured_ws)
+		or (not remote_server and bool(override.present) and resolved_ws != configured_ws)
 	):
 		_present_endpoint_setup_failure("The configured WebSocket port is unavailable. Choose another endpoint pair in Godot AI settings, then retry.")
 		return
@@ -728,6 +732,7 @@ func _activate_startup_endpoints() -> void:
 	_set_endpoint_policy(resolved_policy)
 	if _connection != null:
 		_connection.ws_port = resolved_ws
+		_connection.server_host = remote_host
 	if _post_update_action == "retry_endpoints":
 		_post_update_action = ""
 		_post_update_banner_active = false
@@ -756,7 +761,7 @@ func _begin_update_port_check(policy: Dictionary) -> bool:
 		or bool(outcome.get("manual_migration", false))
 		or bool(outcome.get("replace_owned_mismatches", false))
 		or not str(outcome.get("owned_server_instance_id", "")).is_empty()
-		or not str(policy.allow_hosts).is_empty()
+		or ClientConfigurator.is_remote_server_host(str(policy.get("server_host", "")))
 	):
 		return false
 	var path := TransportCapability.path_for_http_port(policy.http_port)
@@ -1256,7 +1261,7 @@ func _on_post_update_repin_completed(result: Dictionary) -> void:
 			)
 	## A click cannot prove that an external client restarted. The enforceable
 	## boundary is the one we own: repin its configuration, mark the update
-	## complete, then start and authenticate that server. A major upgrade can
+	## complete, then start the server. A major upgrade can
 	## select independent ports; old clients must reload the migrated config,
 	## but cannot hold the new editor endpoint behind their existing leases.
 	_finish_post_update()
@@ -1514,7 +1519,7 @@ func _exit_tree() -> void:
 	# null-deref log_buffer on the next tick mid-teardown.
 	if _connection:
 		# A planned close emits the same signal as a lost socket. Keep the
-		# lifecycle's authenticated transport for the attach lease check below.
+		# keep the lifecycle's transport grant for the attach lease check below.
 		if _connection.connection_state_changed.is_connected(_on_connection_state_changed):
 			_connection.connection_state_changed.disconnect(_on_connection_state_changed)
 		_connection.teardown()
@@ -1761,23 +1766,29 @@ func _start_server() -> void:
 func _capture_lifecycle_plan() -> Dictionary:
 	var policy := _endpoint_policy.duplicate(true)
 	var http_port := int(policy.get("http_port", ClientConfigurator.DEFAULT_HTTP_PORT))
+	var remote_server := ClientConfigurator.is_remote_server_host(str(policy.get("server_host", "")))
 	var worktree_src := ""
-	var worktree_started := _startup_trace_call_begin("worktree_source")
-	if ClientConfigurator.is_dev_checkout():
-		worktree_src = ClientConfigurator.find_worktree_src_dir(
-			ProjectSettings.globalize_path("res://")
-		)
-	_startup_trace_call_end("worktree_source", worktree_started)
+	if not remote_server:
+		var worktree_started := _startup_trace_call_begin("worktree_source")
+		if ClientConfigurator.is_dev_checkout():
+			worktree_src = ClientConfigurator.find_worktree_src_dir(
+				ProjectSettings.globalize_path("res://")
+			)
+		_startup_trace_call_end("worktree_source", worktree_started)
 	var expected_version := ClientConfigurator.get_plugin_version()
-	var command_started := _startup_trace_call_begin("server_command")
-	var lookup_trace := _startup_trace_lookup if _startup_trace_enabled else Callable()
-	var server_command := ClientConfigurator.get_server_command(lookup_trace)
-	_startup_trace_call_end("server_command", command_started)
+	var server_command: Array[String] = []
+	if not remote_server:
+		var command_started := _startup_trace_call_begin("server_command")
+		var lookup_trace := _startup_trace_lookup if _startup_trace_enabled else Callable()
+		server_command = ClientConfigurator.get_server_command(lookup_trace)
+		_startup_trace_call_end("server_command", command_started)
 	var pid_file := ProjectSettings.globalize_path(PortResolver.SERVER_PID_FILE)
 	var startup_report := ProjectSettings.globalize_path(PortResolver.SERVER_STARTUP_REPORT)
-	var reservation_started := _startup_trace_call_begin("http_port_reservation")
-	var http_port_reserved := WindowsPortReservation.is_port_excluded(http_port)
-	_startup_trace_call_end("http_port_reservation", reservation_started)
+	var http_port_reserved := false
+	if not remote_server:
+		var reservation_started := _startup_trace_call_begin("http_port_reservation")
+		http_port_reserved = WindowsPortReservation.is_port_excluded(http_port)
+		_startup_trace_call_end("http_port_reservation", reservation_started)
 	return {
 		"http_port": http_port,
 		"capability_path": str(policy.get("capability_path", "")),
@@ -1787,8 +1798,8 @@ func _capture_lifecycle_plan() -> Dictionary:
 		"pid_file": pid_file,
 		"startup_report": startup_report,
 		"http_port_reserved": http_port_reserved,
+		"server_host": str(policy.get("server_host", "")),
 		"excluded_domains": str(policy.get("excluded_domains", "")),
-		"allow_hosts": str(policy.get("allow_hosts", "")),
 		"keep_alive": bool(policy.get("keep_alive", false)),
 		"worktree_src": worktree_src,
 		"ambient_pythonpath": OS.get_environment("PYTHONPATH"),
@@ -2024,13 +2035,13 @@ func _reprobe_after_update(episode_id: int) -> void:
 	_lifecycle.start_server()
 
 
-func _on_lifecycle_transport_ready(ws_port: int, ws_capability: String) -> void:
+func _on_lifecycle_transport_ready(ws_port: int, _ws_capability: String) -> void:
 	_set_resolved_ws_port(ws_port)
 	if _client_jobs != null:
 		_client_jobs.set_client_health_blocked(false)
 		_client_jobs.request_status_refresh(ClientConfigurator.client_ids(), true)
 	if _connection != null:
-		_connection.authorize_transport(ws_port, ws_capability)
+		_connection.authorize_transport(ws_port, "")
 	_publish_dock_status_snapshots()
 
 
@@ -2067,6 +2078,7 @@ func _set_resolved_ws_port(port: int) -> void:
 	_set_endpoint_policy(policy)
 	if _connection != null:
 		_connection.ws_port = port
+		_connection.server_host = str(policy.get("server_host", ""))
 
 
 func _set_endpoint_policy(policy: Dictionary) -> void:
@@ -2074,6 +2086,8 @@ func _set_endpoint_policy(policy: Dictionary) -> void:
 	_resolved_ws_port = int(_endpoint_policy.get(
 		"ws_port", ClientConfigurator.DEFAULT_WS_PORT
 	))
+	if _connection != null:
+		_connection.server_host = str(_endpoint_policy.get("server_host", ""))
 	ClientConfigurator.capture_launch_context(_endpoint_policy)
 
 

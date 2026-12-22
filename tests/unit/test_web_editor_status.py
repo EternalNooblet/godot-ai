@@ -31,16 +31,17 @@ async def test_refused_connection_with_pinned_session_does_not_launch(monkeypatc
         await probe.status(URL, tmp_path)
 
 
-async def test_occupied_port_requires_authentication(monkeypatch, tmp_path):
+async def test_occupied_port_requires_verified_backend(monkeypatch, tmp_path):
     monkeypatch.setattr(probe.socket, "create_connection", MagicMock())
-    monkeypatch.setattr(probe, "raw_capability", MagicMock(side_effect=RuntimeError("missing")))
-    with pytest.raises(RuntimeError, match="missing"):
+    proof = AsyncMock(return_value=None)
+    monkeypatch.setattr(probe, "probe_backend", proof)
+    with pytest.raises(RuntimeError, match="verify"):
         await probe.status(URL, tmp_path)
+    proof.assert_awaited_once_with(8123, timeout=5)
 
 
 async def test_reuse_only_this_editor(monkeypatch, tmp_path):
     monkeypatch.setattr(probe.socket, "create_connection", MagicMock())
-    monkeypatch.setattr(probe, "raw_capability", lambda url: "fixture")
     monkeypatch.setattr(probe, "probe_backend", AsyncMock(return_value=object()))
     client = MagicMock()
     call = AsyncMock()
@@ -71,10 +72,9 @@ async def test_reuse_only_this_editor(monkeypatch, tmp_path):
         await probe.status(URL, tmp_path)
 
 
-async def test_unverified_listener_never_gets_bearer(monkeypatch, tmp_path):
+async def test_unverified_listener_never_connects_mcp(monkeypatch, tmp_path):
     connect = MagicMock()
     monkeypatch.setattr(probe.socket, "create_connection", connect)
-    monkeypatch.setattr(probe, "raw_capability", MagicMock(return_value="fixture"))
     proof = AsyncMock(return_value=None)
     monkeypatch.setattr(probe, "probe_backend", proof)
     transport = MagicMock()
@@ -82,7 +82,7 @@ async def test_unverified_listener_never_gets_bearer(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="verify"):
         await probe.status("http://localhost:8123/mcp", tmp_path)
     connect.assert_called_once_with(("127.0.0.1", 8123), timeout=2)
-    proof.assert_awaited_once_with(8123, "fixture", timeout=5)
+    proof.assert_awaited_once_with(8123, timeout=5)
     transport.assert_not_called()
 
 

@@ -13,21 +13,7 @@ source "$(dirname "$0")/_ci_env.sh"
 
 PYTHON_CMD="${1:-python}"
 PORT=8642
-SERVER_URL="http://127.0.0.1:$PORT/mcp"
 STATUS_URL="http://127.0.0.1:$PORT/godot-ai/status"
-
-if [ -z "${GODOT_AI_HTTP_CAPABILITY:-}" ] && [ -z "${GODOT_AI_WS_TOKEN:-}" ]; then
-  IFS=$'\t' read -r GODOT_AI_HTTP_CAPABILITY GODOT_AI_WS_TOKEN < <(
-    "$PYTHON_CMD" -c 'from godot_ai.transport.capability import generate_capabilities; c = generate_capabilities(); print(c.http, c.websocket, sep="\t")'
-  )
-  # Python writes CRLF on Windows; bash read removes LF but retains CR.
-  GODOT_AI_HTTP_CAPABILITY="${GODOT_AI_HTTP_CAPABILITY%$'\r'}"
-  GODOT_AI_WS_TOKEN="${GODOT_AI_WS_TOKEN%$'\r'}"
-elif [ -z "${GODOT_AI_HTTP_CAPABILITY:-}" ] || [ -z "${GODOT_AI_WS_TOKEN:-}" ]; then
-  echo "ERROR: HTTP and WebSocket capabilities must be supplied together" >&2
-  exit 1
-fi
-export GODOT_AI_HTTP_CAPABILITY GODOT_AI_WS_TOKEN
 
 ## Server output goes to mcp-server.log (mirroring godot-editor.log) so a
 ## failed job keeps the server's side of the bridge — WebSocket keepalive
@@ -42,8 +28,8 @@ $PYTHON_CMD -m godot_ai --transport streamable-http --port $PORT \
 echo "Server output -> $MCP_SERVER_LOG"
 
 for i in $(seq 1 30); do
-  if curl --fail --silent --output /dev/null --max-filesize 65536 \
-    -H "Authorization: Bearer $GODOT_AI_HTTP_CAPABILITY" "$STATUS_URL"; then
+  if curl --fail --silent --max-filesize 65536 "$STATUS_URL" 2>/dev/null \
+    | "$PYTHON_CMD" -c 'import json, sys; payload = json.load(sys.stdin); raise SystemExit(0 if payload.get("name") == "godot-ai" else 1)' 2>/dev/null; then
     echo "Server ready on port $PORT"
     exit 0
   fi

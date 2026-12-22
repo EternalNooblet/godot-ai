@@ -244,12 +244,13 @@ async def test_lifespan_arms_listener_triggers_only_on_request(monkeypatch, tmp_
     ("allow_hosts", "configured_host", "expected"),
     [
         (None, "127.0.0.1", "127.0.0.1"),
+        (None, "0.0.0.0", "127.0.0.1"),
         (None, "::", "::1"),
         (None, "::1", "::1"),
-        (["::1/128"], "127.0.0.1", "::1"),
-        (["fd00::/8"], "127.0.0.1", "::1"),
-        (["203.0.113.0/24"], "::", "127.0.0.1"),
-        (["203.0.113.0/24", "::1/128"], "::", "127.0.0.1"),
+        (["::1/128"], "127.0.0.1", "127.0.0.1"),
+        (["fd00::/8"], "127.0.0.1", "127.0.0.1"),
+        (["203.0.113.0/24"], "::", "::1"),
+        (["203.0.113.0/24", "::1/128"], "::", "::1"),
     ],
 )
 def test_listener_probe_host_matches_listener_family(allow_hosts, configured_host, expected):
@@ -257,7 +258,7 @@ def test_listener_probe_host_matches_listener_family(allow_hosts, configured_hos
     assert listener_probe_host(networks, configured_host=configured_host) == expected
 
 
-async def test_lifespan_passes_ipv6_probe_host_for_ipv6_listener(monkeypatch, tmp_path):
+async def test_lifespan_uses_ipv4_probe_host_for_all_interfaces_listener(monkeypatch, tmp_path):
     captured_hosts: list[str] = []
 
     class FakeWebSocketServer:
@@ -296,7 +297,7 @@ async def test_lifespan_passes_ipv6_probe_host_for_ipv6_listener(monkeypatch, tm
     async with server._lifespan(server):
         await asyncio.sleep(0)
 
-    assert captured_hosts == ["::1"]
+    assert captured_hosts == ["127.0.0.1"]
 
 
 async def test_http_listener_probe_supports_ipv6_loopback():

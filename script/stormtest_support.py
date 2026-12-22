@@ -180,8 +180,8 @@ def transport_exception_code(error: Exception) -> str | None:
 
     CONNECTION remains a failure outside a measured reload window. MCP's
     Python SDK wraps its receive timeout in ErrorData(code=408), rather than
-    raising asyncio.TimeoutError. A restarted managed server rotates its HTTP
-    capability, so an old client's in-flight request may receive HTTP 401.
+    raising asyncio.TimeoutError. A restarted managed server can also drop or
+    reject an old client's in-flight request while its listener is replaced.
     """
     # Keep schedule/threshold validation stdlib-only. The live MCP path already
     # depends on AnyIO, whose closed stream is another transport disconnect.

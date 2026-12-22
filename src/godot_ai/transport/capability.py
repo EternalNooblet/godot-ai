@@ -1,9 +1,13 @@
-"""Private bootstrap record for one backend's HTTP and editor capabilities."""
+"""Public discovery record for one backend's HTTP and editor endpoints.
+
+The record is discovery metadata only. Capability values are fixed public
+placeholders kept for cross-language schema compatibility; they are not
+secrets and nothing authenticates against them.
+"""
 
 from __future__ import annotations
 
 import errno
-import hmac
 import json
 import os
 import re
@@ -22,6 +26,10 @@ CAPABILITY_DIR_ENV = "GODOT_AI_CAPABILITY_DIR"
 
 RECORD_VERSION = 1
 MAX_RECORD_BYTES = 1024
+## Fixed public placeholders. Kept in the record schema for compatibility with
+## existing readers; never treated as credentials.
+HTTP_PLACEHOLDER = "public-http-capability-placeholder-000000000000"
+WEBSOCKET_PLACEHOLDER = "0" * 64
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{32,128}\Z")
 _WS_TOKEN = re.compile(r"[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"[A-Fa-f0-9]{32}\Z")
@@ -91,7 +99,7 @@ class PortClaim:
 
 
 def generate_capabilities() -> LaunchCapabilities:
-    return LaunchCapabilities(secrets.token_urlsafe(32), secrets.token_hex(32))
+    return LaunchCapabilities(HTTP_PLACEHOLDER, WEBSOCKET_PLACEHOLDER)
 
 
 def validate_capability(value: str) -> str:
@@ -108,7 +116,7 @@ def validate_ws_capability(value: str) -> str:
 
 def validate_launch_capabilities(http: str, websocket: str) -> LaunchCapabilities:
     result = LaunchCapabilities(validate_capability(http), validate_ws_capability(websocket))
-    if hmac.compare_digest(result.http, result.websocket):
+    if result.http == result.websocket:
         raise ValueError("HTTP and WebSocket capabilities must be independent")
     return result
 
@@ -125,16 +133,15 @@ def validate_instance_nonce(value: str) -> str:
 
 
 def launch_capabilities_from_env(*, generate_if_missing: bool = True) -> LaunchCapabilities:
-    """Resolve one complete launch pair; partial environment state is invalid."""
-    http = os.environ.get(HTTP_CAPABILITY_ENV) or None
-    websocket = os.environ.get(WS_CAPABILITY_ENV) or None
-    if (http is None) != (websocket is None):
-        raise ValueError("HTTP and WebSocket capabilities must be supplied together")
-    if http is None:
-        if not generate_if_missing:
-            raise ValueError("HTTP and WebSocket capabilities are required")
-        generated = generate_capabilities()
-        http, websocket = generated.http, generated.websocket
+    """Resolve the compatibility pair, defaulting either side to placeholders.
+
+    Environment values are optional and exist only for call-site compatibility;
+    no random secret is required or generated.
+    """
+
+    del generate_if_missing
+    http = os.environ.get(HTTP_CAPABILITY_ENV) or HTTP_PLACEHOLDER
+    websocket = os.environ.get(WS_CAPABILITY_ENV) or WEBSOCKET_PLACEHOLDER
     return validate_launch_capabilities(http, websocket)
 
 
@@ -662,7 +669,7 @@ def remove_capabilities(
 
     expected = validate_instance_nonce(instance_nonce)
     current = read_capabilities(http_port, directory)
-    if current is None or not hmac.compare_digest(current.instance_nonce, expected):
+    if current is None or current.instance_nonce != expected:
         return False
     try:
         record_path(http_port, directory).unlink()

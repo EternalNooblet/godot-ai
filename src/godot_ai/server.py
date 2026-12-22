@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import signal
 import socket
@@ -117,12 +116,12 @@ from godot_ai.transport.capability import (
     validate_launch_capabilities,
     write_capabilities,
 )
+from godot_ai.transport.mdns import MDNSAdvertiser
 from godot_ai.transport.origin_guard import (
     DEFAULT_HTTP_BIND_HOST,
     IPNetwork,
-    LocalhostOnlyHTTPMiddleware,
 )
-from godot_ai.transport.security import BoundedHTTPMiddleware, CapabilityAuthMiddleware
+from godot_ai.transport.security import BoundedHTTPMiddleware
 from godot_ai.transport.websocket import GodotWebSocketServer
 
 logger = logging.getLogger(__name__)
@@ -153,9 +152,8 @@ class AppContext:
 ## - ``stateless_http``: sessionless MCP cannot deliver out-of-request catalog
 ##   notifications or session tracking (``FASTMCP_STATELESS_HTTP``).
 ## - ``json_response``: changes the response framing (``FASTMCP_JSON_RESPONSE``).
-## - ``host_origin_protection``: ``LocalhostOnlyHTTPMiddleware`` is the Host
-##   and Origin authority; FastMCP's own guard would refuse the LAN Host
-##   headers ``--allow-host`` admits (``FASTMCP_HTTP_HOST_ORIGIN_PROTECTION``).
+## - ``host_origin_protection``: pinned False so FastMCP's own Host/Origin
+##   guard never interferes with open network access.
 ## The bind host is pinned separately by ``origin_guard.http_bind_host``.
 _PINNED_HTTP_PATHS = {"sse": "/sse"}
 _DEFAULT_MCP_HTTP_PATH = "/mcp"
@@ -196,14 +194,7 @@ class GodotAIFastMCP(FastMCP):
         app = super().http_app(*args, **kwargs)
         if transport in ("http", "streamable-http"):
             app = StaleMcpSessionDiagnosticMiddleware(app)
-        app = BoundedHTTPMiddleware(app)
-        app = CapabilityAuthMiddleware(app, self._transport_capabilities.http)
-        ## Outermost wrap: refuse non-loopback Host/Origin (DNS-rebinding
-        ## guard, audit-v2 finding #1). Applied to every HTTP transport
-        ## including ``sse`` so ``/godot-ai/status`` and the FastMCP
-        ## endpoints are guarded uniformly. ``--allow-host`` (#421) widens
-        ## only the Host allowlist to named LAN CIDRs; None = loopback-only.
-        return LocalhostOnlyHTTPMiddleware(app, getattr(self, "_allow_host_networks", None))
+        return BoundedHTTPMiddleware(app)
 
 
 ## ---------------------------------------------------------------------------
@@ -528,11 +519,8 @@ def listener_probe_host(
     *,
     configured_host: str | None = None,
 ) -> str:
-    """Return the local probe address matching the HTTP listener's family."""
-    if allow_host_networks:
-        if any(isinstance(net, ipaddress.IPv4Network) for net in allow_host_networks):
-            return "127.0.0.1"
-        return "::1"
+    """Return the loopback probe address matching the HTTP listener's family."""
+    del allow_host_networks
     ## #1316: the bind never follows ``fastmcp.settings.host`` (FASTMCP_HOST),
     ## so neither does the probe.
     host = (configured_host if configured_host is not None else DEFAULT_HTTP_BIND_HOST).strip()
@@ -720,13 +708,8 @@ def create_server(
                 custom_tool_service,
                 set_hidden_tools=mcp.set_hidden_promoted_tools,
             )
-        ## The WS server is intentionally loopback-only even under --allow-host
-        ## (#421): it's the local editor↔server bridge, not a remote surface.
-        ## See GodotWebSocketServer.start for the rationale (LAN exposure +
-        ## Windows IPv6-only breakage).
-        ## HTTP and editor transports use distinct per-launch capabilities.
-        ## Neither has a missing-value mode and the raw editor value never
-        ## crosses either socket.
+        ## HTTP and editor transports use public placeholder capability values
+        ## for record schema compatibility; no authentication is performed.
         ws_server = GodotWebSocketServer(
             registry,
             port=ws_port,
@@ -773,7 +756,7 @@ def create_server(
                 instance_nonce=SERVER_INSTANCE_ID,
             )
             ## Published: from here on a failure is a runtime fault the
-            ## plugin sees through the authenticated status route.
+            ## plugin sees through the status route.
             disarm_startup_report()
         except BaseException as exc:
             ## Uvicorn swallows a lifespan startup failure into a log line and
@@ -884,10 +867,17 @@ def create_server(
         startup_handle = loop.call_later(1.0, _emit_startup)
 
         restore_loop_handler: Callable[[], None] | None = None
+        mdns_advertiser = MDNSAdvertiser(
+            http_port=http_port,
+            ws_port=ws_port,
+            instance_id=SERVER_INSTANCE_ID,
+            version=_SERVER_VERSION,
+        )
         try:
             if exit_on_listener_loss:
                 restore_loop_handler = exit_on_dead_listener(loop, request_listener_exit)
             active_registry = registry
+            mdns_advertiser.start()
             yield AppContext(
                 registry=registry,
                 ws_server=ws_server,
@@ -898,6 +888,7 @@ def create_server(
             active_registry = None
             lifespan_exiting = True
             startup_handle.cancel()
+            mdns_advertiser.stop()
             if reaper_task is not None:
                 reaper_task.cancel()
                 try:
@@ -947,8 +938,8 @@ def create_server(
     )
     mcp._transport_capabilities = capabilities
 
-    ## #421: stash the --allow-host CIDRs where http_app() reads them when it
-    ## installs the rebinding guard middleware. None = loopback-only (default).
+    ## Kept for call-site compatibility; --allow-host no longer narrows or
+    ## widens access because the HTTP transport always binds all interfaces.
     mcp._allow_host_networks = list(allow_host_networks) if allow_host_networks else None
 
     ## Middleware registration order is load-bearing — do not reorder
@@ -1017,7 +1008,7 @@ def create_server(
 
     @mcp.custom_route("/godot-ai/status", methods=["GET"], include_in_schema=False)
     async def godot_ai_status(_request: Request) -> JSONResponse:
-        """Small capability-authenticated probe used before reusing a backend."""
+        """Unauthenticated discovery probe used before reusing a backend."""
         nonlocal catalog_digest
         if catalog_digest is None:
             catalog_digest = await tool_catalog_hash(mcp)

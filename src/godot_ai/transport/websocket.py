@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hashlib
-import hmac
 import json
 import logging
 import re
@@ -41,7 +39,6 @@ from godot_ai.telemetry import (
     latch_runtime_opt_out,
     record_telemetry,
 )
-from godot_ai.transport.origin_guard import make_websocket_request_guard
 
 logger = logging.getLogger(__name__)
 
@@ -76,26 +73,8 @@ DEFAULT_KEEPALIVE_PING_TIMEOUT_SECONDS = 60.0
 _CLOSE_CODE_DUPLICATE_SESSION = 4001
 ## Mixed pre-v4/v4 peers fail explicitly instead of entering a legacy parser.
 _CLOSE_CODE_PROTOCOL_MISMATCH = 4002
-## Missing, stale, or wrong editor capability. No weaker retry exists.
-_CLOSE_CODE_AUTH_FAILED = 4003
 
-_CAPABILITY_RE = re.compile(r"^[0-9a-f]{64}$")
-_SERVER_PROOF_DOMAIN = "godot-ai-ws-v2/server-proof"
-_CLIENT_PROOF_DOMAIN = "godot-ai-ws-v2/client-proof"
 _MIN_GODOT_VERSION = (4, 7)
-
-
-def _proof_message(domain: str, values: tuple[str | int, ...]) -> bytes:
-    """Encode an unambiguous, domain-separated handshake transcript."""
-
-    message = bytearray(domain.encode("ascii"))
-    for value in values:
-        encoded = str(value).encode("utf-8")
-        message.extend(b"\n")
-        message.extend(str(len(encoded)).encode("ascii"))
-        message.extend(b":")
-        message.extend(encoded)
-    return bytes(message)
 
 
 def _supports_v4_editor(godot_version: str) -> bool:
@@ -110,69 +89,8 @@ def _supports_v4_editor(godot_version: str) -> bool:
     return major == _MIN_GODOT_VERSION[0] and minor >= _MIN_GODOT_VERSION[1]
 
 
-def _hmac_proof(capability: str, domain: str, values: tuple[str | int, ...]) -> str:
-    if not _CAPABILITY_RE.fullmatch(capability):
-        raise ValueError("editor WebSocket capability must be 32 lowercase-hex bytes")
-    return hmac.new(
-        capability.encode("ascii"),
-        _proof_message(domain, values),
-        hashlib.sha256,
-    ).hexdigest()
-
-
-def websocket_server_proof(
-    capability: str,
-    *,
-    client_nonce: str,
-    server_nonce: str,
-    server_version: str = _SERVER_VERSION,
-) -> str:
-    """Prove server capability possession without receiving editor metadata."""
-
-    return _hmac_proof(
-        capability,
-        _SERVER_PROOF_DOMAIN,
-        (WS_PROTOCOL_VERSION, client_nonce, server_nonce, server_version),
-    )
-
-
-def websocket_client_proof(
-    capability: str,
-    *,
-    client_nonce: str,
-    server_nonce: str,
-    session_id: str,
-    godot_version: str,
-    project_path: str,
-    plugin_version: str,
-    readiness: str,
-    editor_pid: int,
-    server_launch_mode: str,
-    server_version: str = _SERVER_VERSION,
-) -> str:
-    """Bind editor authentication to the verified challenge and all metadata."""
-
-    return _hmac_proof(
-        capability,
-        _CLIENT_PROOF_DOMAIN,
-        (
-            WS_PROTOCOL_VERSION,
-            client_nonce,
-            server_nonce,
-            server_version,
-            session_id,
-            godot_version,
-            project_path,
-            plugin_version,
-            readiness,
-            editor_pid,
-            server_launch_mode,
-        ),
-    )
-
-
 class _BoundedOpeningServerConnection(ServerConnection):
-    """Abort raw sockets beyond the server's pre-auth connection budget."""
+    """Abort raw sockets beyond the server's pre-handshake connection budget."""
 
     def __init__(self, *args: Any, opening_limit: int, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -441,14 +359,10 @@ class GodotWebSocketServer:
         ## A listening socket the launcher already holds (a port handed over
         ## from a replaced backend); host/port are then only informational.
         self._sock = sock
-        if auth_token is not None and not _CAPABILITY_RE.fullmatch(auth_token):
-            raise ValueError("editor WebSocket capability must be 32 lowercase-hex bytes")
         if max_open_connections <= 0:
             raise ValueError("max_open_connections must be positive")
-        ## None is a deliberately locked editor bridge, not a tokenless mode:
-        ## HTTP/status may still start so lifecycle diagnostics remain
-        ## available, but every editor connection fails closed until the
-        ## capability bootstrap supplies a fresh 32-byte value.
+        ## Kept for call-site compatibility; WebSocket connections are open
+        ## and no token is checked.
         self._auth_token = auth_token
         self._max_open_connections = int(max_open_connections)
         self._ready_event = asyncio.Event()
@@ -466,23 +380,16 @@ class GodotWebSocketServer:
     def _bind_kwargs(self) -> dict[str, Any]:
         if self._sock is not None:
             return {"sock": self._sock}
-        return {"host": "127.0.0.1", "port": self.port}
+        return {"host": "0.0.0.0", "port": self.port}
 
     async def start(self):
         logger.info("Starting WebSocket server on port %d", self.port)
         try:
             async with websockets.serve(
                 self._handle_connection,
-                # Always loopback. The WS channel is the *local* Python-server↔
-                # Godot-editor bridge; the editor connects via ws://127.0.0.1
-                # (plugin connection.gd). Remote agents reach us over HTTP only,
-                # so --allow-host (#421) must NOT widen this port — authentication
-                # is defense in depth, not permission to expose the editor bridge
-                # to the LAN. Binding "::" (IPv6-only by default on Windows)
-                # would also break the editor's IPv4 loopback connection.
                 **self._bind_kwargs(),
-                ## Start under the tiny pre-auth ceiling. Once both proofs
-                ## validate, the handler raises this peer's parser limit to the
+                ## Start under the tiny handshake ceiling. After a valid
+                ## handshake, the handler raises this peer's parser limit to the
                 ## normal 4 MiB screenshot/command envelope budget.
                 max_size=DEFAULT_MAX_HANDSHAKE_FRAME_BYTES,
                 max_queue=DEFAULT_MAX_DECODED_MESSAGES,
@@ -497,10 +404,6 @@ class GodotWebSocketServer:
                     _BoundedOpeningServerConnection,
                     opening_limit=self._max_open_connections,
                 ),
-                # Reject DNS-rebinding attempts before the upgrade — see
-                # godot_ai.transport.origin_guard. Native plugin clients
-                # carry a loopback Host and no Origin, so they pass through.
-                process_request=make_websocket_request_guard(),
             ):
                 self._ready_event.set()
                 await asyncio.Future()  # run forever
@@ -525,12 +428,6 @@ class GodotWebSocketServer:
         session_id: str | None = None
         close_code: int | None = None
         try:
-            if self._auth_token is None:
-                raise _HandshakeFailure(
-                    _CLOSE_CODE_AUTH_FAILED,
-                    "server has no v4 editor capability; restart it from Godot",
-                )
-
             deadline = asyncio.get_running_loop().time() + DEFAULT_HANDSHAKE_TIMEOUT_SECONDS
             hello = await _receive_handshake_frame(ws, deadline, AuthenticationHello)
             server_nonce = secrets.token_hex(32)
@@ -543,11 +440,6 @@ class GodotWebSocketServer:
                     "client_nonce": hello.client_nonce,
                     "server_nonce": server_nonce,
                     "server_version": _SERVER_VERSION,
-                    "server_proof": websocket_server_proof(
-                        self._auth_token,
-                        client_nonce=hello.client_nonce,
-                        server_nonce=server_nonce,
-                    ),
                 },
             )
             handshake = await _receive_handshake_frame(ws, deadline, AuthenticatedHandshake)
@@ -555,31 +447,17 @@ class GodotWebSocketServer:
                 handshake.client_nonce != hello.client_nonce
                 or handshake.server_nonce != server_nonce
             ):
-                raise _HandshakeFailure(_CLOSE_CODE_AUTH_FAILED, "v4 handshake nonce mismatch")
-            expected_client_proof = websocket_client_proof(
-                self._auth_token,
-                client_nonce=hello.client_nonce,
-                server_nonce=server_nonce,
-                session_id=handshake.session_id,
-                godot_version=handshake.godot_version,
-                project_path=handshake.project_path,
-                plugin_version=handshake.plugin_version,
-                readiness=handshake.readiness,
-                editor_pid=handshake.editor_pid,
-                server_launch_mode=handshake.server_launch_mode,
-            )
-            if not hmac.compare_digest(handshake.client_proof, expected_client_proof):
-                raise _HandshakeFailure(_CLOSE_CODE_AUTH_FAILED, "v4 editor proof failed")
+                raise _HandshakeFailure(1008, "v4 handshake nonce mismatch")
             if not _supports_v4_editor(handshake.godot_version):
                 raise _HandshakeFailure(
                     _CLOSE_CODE_PROTOCOL_MISMATCH,
                     "Godot 4.7 or newer within the 4.x line is required by the v4 editor protocol",
                 )
 
-            ## Proof verification is the only transition that raises this
-            ## peer's inbound parser from the handshake ceiling to the normal
-            ## payload ceiling. A peer cannot allocate a 4 MiB decoded frame
-            ## before authenticating.
+            ## Handshake validation is the transition that raises this peer's
+            ## inbound parser from the handshake ceiling to the normal payload
+            ## ceiling. A peer cannot allocate a 4 MiB decoded frame before
+            ## completing the handshake.
             ws.protocol.max_message_size = DEFAULT_MAX_MESSAGE_BYTES
 
             session_id = handshake.session_id
@@ -877,7 +755,7 @@ class GodotWebSocketServer:
             elif event == TELEMETRY_OPT_OUT_EVENT:
                 ## #913: an editor that adopted this server cannot put
                 ## GODOT_AI_DISABLE_TELEMETRY in our environment, so it says so
-                ## here — authenticated and instance-bound, past the registry
+                ## here — session-bound and instance-bound, past the registry
                 ## check above, while status/lease stays read-only. Latching
                 ## and one-way; holds until this process is replaced.
                 TelemetryOptOutEvent.model_validate(event_data)
