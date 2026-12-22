@@ -724,12 +724,15 @@ func test_uvx_server_command_uses_exact_pin_not_tilde() -> void:
 	for arg in cmd:
 		assert_false(str(arg).contains("~="), "uvx command must not use ~= pin (got: %s)" % str(arg))
 	if McpClientConfigurator.get_server_launch_mode() == "uvx":
-		var has_exact_pin := false
+		var expected_from := McpClientConfigurator.server_package_url(
+			McpClientConfigurator.get_plugin_version()
+		)
+		var has_exact_package := false
 		for arg in cmd:
-			if str(arg).contains("godot-ai==") and str(arg).contains(McpClientConfigurator.get_plugin_version()):
-				has_exact_pin = true
+			if str(arg) == expected_from and str(arg).contains(McpClientConfigurator._pypi_pin_version(McpClientConfigurator.get_plugin_version())):
+				has_exact_package = true
 				break
-		assert_true(has_exact_pin, "uvx tier command should contain godot-ai==<plugin_version>; got %s" % str(cmd))
+		assert_true(has_exact_package, "uvx tier command should use server-v<plugin_version> wheel URL; got %s" % str(cmd))
 
 
 # ----- mode override + symlink safety -----

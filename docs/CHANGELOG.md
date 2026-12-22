@@ -5,6 +5,14 @@ this file at the release's exact source commit, and its "What's Changed"
 section lists every merged pull request; this file keeps the part worth
 reading. Release engineering: [docs/releasing.md](releasing.md).
 
+## 4.6.3 (2026-12-21)
+
+### Fixed
+
+- The Windows release now launches the fork's matching Python server wheel
+  from its `server-v<version>` prerelease instead of the upstream PyPI server,
+  which had the old authenticated loopback protocol.
+
 ## Unreleased
 
 ### Added

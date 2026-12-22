@@ -54,6 +54,11 @@ const MAX_PORT := 65535
 const SUGGEST_PORT_MAX_PROBES := 64
 const SETTING_WS_PORT := "godot_ai/ws_port"
 const SETTING_SERVER_HOST := "godot_ai/server_host"
+## The fork's release workflow publishes the Python wheel/sdist under a
+## `server-v<version>` prerelease so the plugin never falls back to the
+## upstream PyPI server, whose wire protocol and bind defaults differ.
+const RELEASE_REPOSITORY := "EternalNooblet/godot-ai"
+const SERVER_RELEASE_TAG_PREFIX := "server-v"
 const SETTING_V4_ENDPOINT_PORTS := "godot_ai/v4_endpoint_ports"
 const SETTING_AUTO_REPAIR := "godot_ai/auto_reconfigure_clients"
 const SETTING_STARTUP_TRACE := "godot_ai/log_startup_timing"
@@ -1528,6 +1533,13 @@ static func pinned_version_from_launch(launch: PackedStringArray) -> String:
 		var at := value.find("godot-ai==")
 		if at >= 0:
 			return value.substr(at + "godot-ai==".length()).strip_edges()
+		var marker := "/releases/download/server-v"
+		var tag_at := value.find(marker)
+		if tag_at >= 0:
+			var tail := value.substr(tag_at + marker.length())
+			var slash := tail.find("/")
+			if slash > 0:
+				return tail.substr(0, slash).strip_edges()
 	return ""
 
 
@@ -1651,6 +1663,18 @@ static func _pypi_pin_version(version: String) -> String:
 	return v
 
 
+## Direct wheel URL for this fork's exact server build. The plugin release and
+## its `server-v<version>` prerelease are published together by
+## `.github/workflows/windows-release.yml`; uvx accepts this URL in --from.
+static func server_package_url(version: String) -> String:
+	var base := _pypi_pin_version(version)
+	if base.is_empty():
+		return ""
+	return "https://github.com/%s/releases/download/%s%s/godot_ai-%s-py3-none-any.whl" % [
+		RELEASE_REPOSITORY, SERVER_RELEASE_TAG_PREFIX, base, base
+	]
+
+
 ## Resolve the client-owned `godot-ai attach` command from a main-thread
 ## LaunchContext. Discovery itself is worker-safe: path/environment lookup is
 ## snapshot-backed and subprocess probes are wall-clock bounded.
@@ -1734,7 +1758,7 @@ static func _resolve_attach_launch_uncached(
 		var uvx_args := UvResolution.args()
 		uvx_args.append_array([
 			"--link-mode", "copy",
-			"--from", "godot-ai==%s" % _pypi_pin_version(plugin_version),
+			"--from", server_package_url(plugin_version),
 			"godot-ai",
 		])
 		uvx_args.append_array(common_args)
@@ -2010,21 +2034,15 @@ static func get_server_command(trace: Callable = Callable()) -> Array[String]:
 		## checkout-local extras need the dev_venv tier above
 		## (symlink/junction → repo .venv).
 		var pypi_version := _pypi_pin_version(version)
-		## Pin to the EXACT plugin version rather than `~=<minor>`. Under the
-		## tilde form, uvx was happy to reuse a cached tool env that matched
-		## the minor constraint — so an install that first spawned 1.2.0 kept
-		## using 1.2.0 even after 1.2.1/1.2.2 landed. Exact pinning makes the
-		## cache key version-specific: if the cached env matches, fast hit;
-		## otherwise uvx installs the exact version fresh. Keeps plugin and
-		## server version in lockstep without needing `--refresh-package` on
-		## every spawn. See issue #133.
+		## Pin to the exact fork wheel for this plugin version so the server
+		## always matches the plugin's transport and release protocol.
 		if pypi_version != version:
 			print(
-				"MCP | using uvx (godot-ai==%s; local plugin %s not on PyPI)"
+				"MCP | using uvx (server-v%s wheel; local plugin %s)"
 				% [pypi_version, version]
 			)
 		else:
-			print("MCP | using uvx (godot-ai==%s)" % pypi_version)
+			print("MCP | using uvx (server-v%s wheel)" % pypi_version)
 		## Only consult an already-cached probe: this path must not add a
 		## subprocess. The dock probes uv on startup, so the cache is normally
 		## warm by the time a launch is attempted (#1242).
@@ -2035,7 +2053,7 @@ static func get_server_command(trace: Callable = Callable()) -> Array[String]:
 			)
 		var cmd: Array[String] = [uvx]
 		cmd.append_array(UvResolution.args())
-		cmd.append_array(["--from", "godot-ai==%s" % pypi_version, "godot-ai"])
+		cmd.append_array(["--from", server_package_url(version), "godot-ai"])
 		return cmd
 
 	var system_cmd := _find_system_install(trace)
@@ -2091,7 +2109,7 @@ static func prewarm_server_package_argv(version: String) -> Array[String]:
 	if re.compile("^[A-Za-z0-9.+!-]+$") != OK or re.search(pinned) == null:
 		return []
 	var args := UvResolution.args()
-	args.append_array(["--from", "godot-ai==%s" % pinned, "godot-ai", "--version"])
+	args.append_array(["--from", server_package_url(pinned), "godot-ai", "--version"])
 	return args
 
 

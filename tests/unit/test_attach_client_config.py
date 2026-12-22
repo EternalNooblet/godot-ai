@@ -51,7 +51,7 @@ _UVX_POLICY_AND_ENTRYPOINT = [
     "--link-mode",
     "copy",
     "--from",
-    "godot-ai==3.0.6",
+    "https://github.com/EternalNooblet/godot-ai/releases/download/server-v3.0.6/godot_ai-3.0.6-py3-none-any.whl",
     "godot-ai",
     "attach",
 ]
